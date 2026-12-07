@@ -1,5 +1,5 @@
 // 기록 백업: 만들기·검증(순수 함수) + 파일 내려받기(브라우저 전용).
-const CARD_TYPES = new Set(['connective', 'mood', 'proverb', 'root', 'suffix']);
+const CARD_TYPES = new Set(['connective', 'mood', 'proverb', 'root', 'suffix', 'idiom', 'antonym', 'expression']);
 
 export function makeBackup({ cards, states, logs, examDay = null }, now) {
   return { app: 'vocab-app', version: 1, exportedAt: now, cards, states, logs, settings: { examDay } };
@@ -12,7 +12,8 @@ export function validateBackup(d) {
   if (!Array.isArray(d.cards) || !Array.isArray(d.states) || !Array.isArray(d.logs)) return bad('백업 형식이 올바르지 않습니다.');
   for (const c of d.cards) {
     if (typeof c?.id !== 'string' || !Number.isInteger(c.day) || !CARD_TYPES.has(c.type)
-      || typeof c.front !== 'string' || typeof c.back !== 'string') return bad(`카드 형식 오류: ${c?.id ?? '?'}`);
+      || typeof c.front !== 'string' || typeof c.back !== 'string'
+      || (c.type === 'antonym' && ['a', 'b', 'aKo', 'bKo'].some((k) => typeof c[k] !== 'string'))) return bad(`카드 형식 오류: ${c?.id ?? '?'}`);
   }
   const ids = new Set(d.cards.map((c) => c.id));
   for (const s of d.states) {
