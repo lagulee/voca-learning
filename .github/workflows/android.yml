@@ -1,10 +1,30 @@
 name: Android APK
+# 모든 빌드를 같은 서명 키로 서명한다(지우지 않고 업데이트 설치가 되도록).
+# 키는 저장소에 넣지 않고 Actions 캐시(vocab-sign-v2)에만 둔다.
+# - 캐시가 없는데 .github/signing-cert.sha256 이 있으면: 키를 몰래 새로 만들지 않고 실패한다(수동 실행 new_key=true 로만 새 키).
+# - .github/signing-cert.sha256 이 아직 없으면: 처음 한 번 키를 만들고 지문을 출력한다(저장소에 그 지문을 적어 둔다).
+# - 빌드한 APK의 서명 지문이 저장소 지문과 다르면 실패한다.
 on:
   push:
     branches: ['claude/**', main]
   workflow_dispatch:
+    inputs:
+      new_key:
+        description: '서명 키를 새로 만듦(기존 앱과 서명이 달라져 한 번 지우고 다시 설치해야 함)'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 3 * * 1'   # 매주 월요일: 캐시를 꺼내 보아 7일 미사용 삭제를 막는다
 jobs:
+  keep-key:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache/restore@v4
+        with: { path: ~/.android/vocab-sign.keystore, key: vocab-sign-v2 }
+      - run: test -f ~/.android/vocab-sign.keystore && echo "서명 키 캐시 있음" || (echo "::error::서명 키 캐시가 없습니다" && exit 1)
   build:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -12,22 +32,72 @@ jobs:
         with: { node-version: 20 }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
-      - name: 서명 키 캐시 (빌드마다 같은 키를 쓰기 위함, 저장소에는 넣지 않음)
+      - name: 서명 키 꺼내기
         id: ks
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: debug-keystore-v1
-      - name: 서명 키가 없으면 새로 만든다
-        if: steps.ks.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with: { path: ~/.android/vocab-sign.keystore, key: vocab-sign-v2 }
+      - name: 서명 키 확인(없으면 처음 한 번만 만든다)
+        id: mk
         run: |
+          KS=$HOME/.android/vocab-sign.keystore
+          if [ -f "$KS" ]; then echo "캐시의 서명 키 사용"; exit 0; fi
+          if [ -f .github/signing-cert.sha256 ] && [ "${{ inputs.new_key }}" != "true" ]; then
+            echo "::error::서명 키 캐시가 없습니다. 새 키로 서명하면 기존 앱 위에 설치되지 않으므로 멈춥니다. (정말 새 키가 필요하면 수동 실행에서 new_key 를 켜세요)"
+            exit 1
+          fi
           mkdir -p ~/.android
-          keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-      - run: npm install
+          keytool -genkeypair -keystore "$KS" -storepass android -alias vocab -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Vocab App,O=Personal,C=KR"
+          echo "made=1" >> "$GITHUB_OUTPUT"
+      - name: 새 서명 키 저장
+        if: steps.mk.outputs.made == '1'
+        uses: actions/cache/save@v4
+        with: { path: ~/.android/vocab-sign.keystore, key: vocab-sign-v2 }
+      - run: npm ci
       - run: npm run build
       - run: npx cap add android
       - run: npx cap sync android
+      - name: Gradle 서명·버전 지정
+        run: |
+          echo "SIGN_KEYSTORE=$HOME/.android/vocab-sign.keystore" >> "$GITHUB_ENV"
+          F=android/app/build.gradle
+          python3 - "$F" <<'PY'
+          import sys, re
+          p = sys.argv[1]; s = open(p).read()
+          sign = '''
+              signingConfigs {
+                  vocab {
+                      storeFile file(System.getenv("SIGN_KEYSTORE"))
+                      storePassword "android"
+                      keyAlias "vocab"
+                      keyPassword "android"
+                  }
+              }
+          '''
+          s = s.replace('android {', 'android {' + sign, 1)
+          s = re.sub(r'buildTypes\s*\{', 'buildTypes {\n        debug { signingConfig signingConfigs.vocab }', s, count=1)
+          s = re.sub(r'versionCode \d+', 'versionCode ((System.getenv("GITHUB_RUN_NUMBER") ?: "1") as Integer)', s)
+          s = re.sub(r'versionName "[^"]*"', 'versionName "1.' + '" + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")', s)
+          open(p, 'w').write(s)
+          PY
+          grep -n "signingConfig\|versionCode\|versionName" "$F"
       - run: chmod +x android/gradlew && cd android && ./gradlew assembleDebug --no-daemon
+      - name: 서명 지문 검사
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          BT=$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)
+          GOT=$($BT/apksigner verify --print-certs "$APK" | grep -m1 'SHA-256 digest' | awk '{print $NF}')
+          KEY=$(keytool -list -v -keystore "$SIGN_KEYSTORE" -storepass android -alias vocab | grep -m1 'SHA256:' | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
+          echo "APK 서명 지문: $GOT"; echo "키 파일 지문:  $KEY"
+          echo "### APK 서명 지문(빌드 ${GITHUB_RUN_NUMBER})" >> "$GITHUB_STEP_SUMMARY"; echo "\`$GOT\`" >> "$GITHUB_STEP_SUMMARY"
+          [ "$GOT" = "$KEY" ] || { echo "::error::APK가 지정한 키로 서명되지 않았습니다"; exit 1; }
+          if [ -f .github/signing-cert.sha256 ]; then
+            WANT=$(tr -d ' \n' < .github/signing-cert.sha256)
+            if [ "$GOT" != "$WANT" ] && [ "${{ inputs.new_key }}" != "true" ]; then echo "::error::서명이 저장소 지문($WANT)과 다릅니다"; exit 1; fi
+            echo "저장소 지문과 같음"
+          else
+            echo "::warning::.github/signing-cert.sha256 이 없습니다. 이 지문을 저장소에 적어 두세요: $GOT"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: vocab-apk

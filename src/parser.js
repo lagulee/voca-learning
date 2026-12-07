@@ -10,6 +10,12 @@
 //   sur/round | 위에/둥글게 돌다 | 동 | 둘러싸다, 에워싸다
 //   [접미사 +al]
 //   accident > accidental | 사고, 우연 > 우연한
+//   [어원 ante- anti- = 먼저, 앞선]        ← 조각 분해 없는 어원(고등 형식)
+//   antique | n. 골동품 a. 고대의
+//   [Idioms]   [표현 제목에 자주 쓰이는 표현]
+//   Take your time. | 천천히 해.
+//   [반의어]
+//   intimate ↔ distant | 친밀한 ↔ 먼
 
 const POS = { 동: '동사', 명: '명사', 형: '형용사', 부: '부사', 전: '전치사', 접: '접속사' };
 const TYPES = [
@@ -18,7 +24,12 @@ const TYPES = [
   ['proverb', /^속담/],
   ['root', /^어원/],
   ['suffix', /^접미사/],
+  ['idiom', /^idioms?/i],
+  ['antonym', /^반의어/],
+  ['expression', /^표현/],
 ];
+const PAIR = /\s*(?:↔|<->)\s*/;
+const POS_RE = /^(?:n|v|a|ad|adv|prep|conj)\.\s*/i;
 
 export function normPos(s) {
   return s.split(/[,，]/).map((p) => p.trim()).filter(Boolean)
@@ -68,7 +79,25 @@ export function parseDay(text) {
 
     const parts = line.split('|').map((p) => p.trim());
 
-    if (type === 'connective' || type === 'proverb' || type === 'mood') {
+    if (type === 'antonym') {
+      const en = (parts[0] ?? '').split(PAIR);
+      const ko = (parts[1] ?? '').split(PAIR);
+      if (parts.length !== 2 || en.length !== 2 || ko.length !== 2 || [...en, ...ko].some((p) => !p.trim())) {
+        errors.push({ line: ln, msg: '형식: 단어 ↔ 반의어 | 뜻 ↔ 뜻' }); return;
+      }
+      push({ type, front: `${en[0].trim()} ↔ ${en[1].trim()}`, back: `${ko[0].trim()} ↔ ${ko[1].trim()}`,
+        a: en[0].trim(), b: en[1].trim(), aKo: ko[0].trim(), bKo: ko[1].trim(), group }, ln);
+      return;
+    }
+
+    if (type === 'root' && parts.length === 2 && parts[0] && parts[1]) {
+      const [rt, mean] = group.split(/\s*=\s*/);
+      const pos = (parts[1].match(POS_RE) ?? [''])[0].trim();
+      push({ type, front: parts[0], back: parts[1], root: (rt ?? '').trim(), rootMean: (mean ?? '').trim(), pos, group }, ln);
+      return;
+    }
+
+    if (type === 'connective' || type === 'proverb' || type === 'mood' || type === 'idiom' || type === 'expression') {
       if (parts.length !== 2 || !parts[0] || !parts[1]) {
         errors.push({ line: ln, msg: '형식: 영어 | 뜻' }); return;
       }
@@ -78,7 +107,7 @@ export function parseDay(text) {
 
     if (type === 'root') {
       if (parts.length !== 4 || parts.some((p) => !p)) {
-        errors.push({ line: ln, msg: '형식: 어원/분해 | 분해 뜻 | 품사 | 뜻' }); return;
+        errors.push({ line: ln, msg: '형식: 단어 | 뜻 (또는 어원/분해 | 분해 뜻 | 품사 | 뜻)' }); return;
       }
       const morphs = parts[0].split('/').map((m) => m.trim());
       const gloss = parts[1].split('/').map((m) => m.trim());

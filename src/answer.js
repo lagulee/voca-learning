@@ -15,7 +15,7 @@ export function variants(front) {
 export function acceptable(card, pool = []) {
   const set = new Set(variants(card.front).map(normalize));
   for (const c of pool) {
-    if (c.type !== 'proverb' && c.type === card.type && c.back === card.back) {
+    if (!['proverb', 'idiom', 'expression', 'antonym'].includes(c.type) && c.type === card.type && c.back === card.back) {
       variants(c.front).forEach((v) => set.add(normalize(v)));
     }
   }
@@ -31,6 +31,9 @@ export const MAX_HINT = 2;
 // 힌트 단계: 1 = 구조 단서, 2 = 더 많은 글자
 export function hintFor(card, level) {
   if (level <= 0) return '';
+  if (card.type === 'root' && !card.morphs) {
+    return level === 1 ? `어원 ${card.root} (${card.rootMean})` : hintWord(card.front, 2);
+  }
   if (card.type === 'root') {
     return level === 1 ? card.morphGloss
       : card.morphs.map((m) => m[0] + '_'.repeat(m.length - 1)).join('/');
@@ -39,8 +42,13 @@ export function hintFor(card, level) {
     return level === 1 ? `${card.base} ${card.suffix}`
       : card.front[0] + '_'.repeat(card.front.length - 1);
   }
+  return hintWord(card.front, level);
+}
+
+// 단어 글자 힌트: 1단계 첫 글자, 2단계 앞 두 글자
+export function hintWord(word, level) {
   const keep = level === 1 ? 1 : 2;
-  return card.front.split(' ').map((w) => w.slice(0, keep) + '_'.repeat(Math.max(0, w.length - keep))).join(' ');
+  return word.split(' ').map((w) => w.slice(0, keep) + '_'.repeat(Math.max(0, w.length - keep))).join(' ');
 }
 
 // 힌트 없이 맞히면 2(알았다), 힌트를 쓰고 맞히면 1(헷갈렸다), 틀리면 0

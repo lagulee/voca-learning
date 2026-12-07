@@ -9,7 +9,7 @@ const parts = (s) => s.split('/').map((x) => x.trim());
 export function buildMorphDict(cards) {
   const tally = new Map();
   for (const c of cards) {
-    if (c.type !== 'root') continue;
+    if (c.type !== 'root' || !c.morphs) continue;
     const g = parts(c.morphGloss);
     if (g.length !== c.morphs.length) continue;
     c.morphs.forEach((m, i) => {
@@ -56,8 +56,8 @@ function inferQuestion(card, allRoots, seed) {
 
 // 어원 문제 n개: 추론(뜻 맞히기)과 조각 뜻을 번갈아 낸다.
 export function makeRootQuestions(dayCards, allCards, n, seed) {
-  const roots = dayCards.filter((c) => c.type === 'root');
-  const allRoots = allCards.filter((c) => c.type === 'root');
+  const roots = dayCards.filter((c) => c.type === 'root' && c.morphs);
+  const allRoots = allCards.filter((c) => c.type === 'root' && c.morphs);
   const dict = buildMorphDict(allCards);
   const out = [];
   for (const c of shuffle(roots, seed)) {

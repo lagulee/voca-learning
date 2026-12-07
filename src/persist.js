@@ -8,7 +8,7 @@ export function serializeSession(sess, now) {
     v: VERSION, savedAt: now, day: sess.day, pi: sess.pi,
     elapsed: Math.max(0, now - sess.t0), seen: [...sess.seen],
     phases: sess.phases.map((p) => ({
-      id: p.id, mode: p.mode ?? null, hints: !!p.hints, updates: !!p.updates,
+      id: p.id, mode: p.mode ?? null, hints: !!p.hints, updates: !!p.updates, lazy: !!p.lazy, rounds: !!p.rounds,
       items: p.mode === 'mcq' ? p.items : p.items.map((c) => c.id),   // 4지선다는 문제 자체를 저장
       run: p.run ? p.run.snapshot() : null,
     })),
@@ -26,7 +26,7 @@ export function restoreSession(d, cardsById, now) {
         if (!c) throw new Error('missing card');
         return c;
       });
-      const p = { id: sp.id, mode: sp.mode ?? undefined, hints: sp.hints, updates: sp.updates, items };
+      const p = { id: sp.id, mode: sp.mode ?? undefined, hints: sp.hints, updates: sp.updates, lazy: !!sp.lazy, rounds: !!sp.rounds, items };
       if (sp.run) p.run = createRun(items, {}, sp.run);
       phases.push(p);
     }

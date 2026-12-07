@@ -43,7 +43,7 @@ export function computeStats(cards, states, logs, now) {
   return { total: cards.length, learned: learned.length, mature: mature.length, weak: weak.length, days, groups, streak, week, recent };
 }
 
-const TYPE_FALLBACK = { connective: '연결사', mood: '심경 어휘', proverb: '속담', root: '어원', suffix: '접미사' };
+const TYPE_FALLBACK = { connective: '연결사', mood: '심경 어휘', proverb: '속담', root: '어원', suffix: '접미사', idiom: 'Idioms', antonym: '반의어', expression: '표현' };
 
 // 오답 노트: 취약 표시 또는 틀린 적 있는 카드, 많이 틀린 순
 export function weakList(cards, states, cap = 20) {
