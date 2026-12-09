@@ -7,7 +7,7 @@ import { newState, review, dueCards, startOfDay, addDays } from './scheduler.js'
 import { checkTyped, gradeTyped, hintFor, hintWord, makeCloze, checkCloze, MAX_HINT, normalize, hash, variants } from './answer.js';
 import { checkMeaning } from './meaning.js';
 import { createRun, shuffle } from './session.js';
-import { TYPE_LABEL, esc, cardRow, answerHtml, clozeHtml, ipaHtml, rootNote } from './render.js';
+import { TYPE_LABEL, esc, cardRow, worksheetHtml, answerHtml, clozeHtml, ipaHtml, rootNote } from './render.js';
 import { makeRootQuestions, makeRuleItems } from './quiz.js';
 import { computeStats, weakList } from './stats.js';
 import { mcqHtml, ruleHtml, statsHtml } from './views.js';
@@ -20,7 +20,7 @@ import { flipCardHtml, bindSwipe, ringHtml, confettiHtml } from './cardui.js';
 
 const store = createStore();
 const root = document.getElementById('app');
-const PHASE_NAME = { review: '복습', preview: '예습', recall: '암기', write: '쓰기', spell: '스펠링', roots: '어원 문제', rules: '접미사 규칙', exam: '모의시험', weak: '오답 노트', cram: '시험 대비' };
+const PHASE_NAME = { review: '복습', preview: '암기', recall: '암기', write: '쓰기', spell: '스펠링', roots: '어원 문제', rules: '접미사 규칙', exam: '모의시험', weak: '오답 노트', cram: '시험 대비' };
 
 let cards = [], byId = new Map(), states = new Map();
 let sess = null, timer = null, saved = null, unbind = null;
@@ -121,7 +121,6 @@ function start(day) {
   if (due.length) phases.push({ id: 'review', items: due, mode: 'typed', hints: true, updates: true });
   if (todays.length) {
     phases.push({ id: 'preview', items: todays });
-    phases.push({ id: 'recall', items: shuffle(todays, now), mode: 'flip', rounds: true });
     const rq = makeRootQuestions(todays, cards, 6, now + 3);
     if (rq.length) phases.push({ id: 'roots', items: rq, mode: 'mcq' });
     const ri = makeRuleItems(todays, 8, now + 4);
@@ -212,8 +211,8 @@ function tick() {
 
 /* ---------- 단계 전환 ---------- */
 function buildWrite(p) {
-  const recall = sess.phases.find((x) => x.id === 'recall');
-  const grades = recall?.run?.results() ?? new Map();
+  const recall = sess.phases.find((x) => x.id === 'recall' || x.id === 'preview');
+  const grades = recall?.run?.results?.() ?? new Map();
   const todays = recall ? recall.items : [];
   const review0 = sess.phases.find((x) => x.id === 'review');
   const { items } = pickWrite(todays, { recallGrades: grades, written: new Set([...states.values()].filter((s) => s.lastReview != null).map((s) => s.id)), reviewCount: review0?.items.length ?? 0 });
@@ -236,17 +235,17 @@ function nextPhase() {
   if (!p.items.length) return nextPhase();
   p.run = createRun(p.items, { rounds: !!p.rounds });
   persist();
-  if (prev?.id === 'recall' && p.id === 'write') return interlude(prev, p);
+  if ((prev?.id === 'recall' || prev?.id === 'preview') && p.id === 'write') return interlude(prev, p);
   step();
 }
 
 function interlude(prev, p) {
-  const r = [...prev.run.results().values()];
+  const r = prev.run ? [...prev.run.results().values()] : [];
   const know = r.filter((g) => g === 2).length;
   const mins = Math.max(1, Math.round(p.items.reduce((a, c) => a + (c.type === 'antonym' ? 20 : 12), 0) / 60));
   shell(`<div class="inter pop"><div class="big-emoji">✍️</div><h2>암기 끝!</h2>
-    <p>알아요 <b class="c-know">${know}</b> · 몰라요 <b class="c-dunno">${r.length - know}</b></p>
-    <p class="meta">이제 쓰기 ${p.items.length}문제 (약 ${mins}분)<br>몰라요였던 카드, 반의어, Idioms는 모두 나옵니다.</p>
+    ${r.length ? `<p>알아요 <b class="c-know">${know}</b> · 몰라요 <b class="c-dunno">${r.length - know}</b></p>` : ''}
+    <p class="meta">이제 쓰기 ${p.items.length}문제 (약 ${mins}분)<br>반의어와 Idioms는 모두 나옵니다.</p>
     <div class="btns"><button id="go" class="primary">쓰기 시작</button></div></div>`);
   document.getElementById('go').addEventListener('click', step);
 }
@@ -277,17 +276,17 @@ function step() {
 /* ---------- 예습(테이프) ---------- */
 function renderPreview(p) {
   const tape = ls.get('vocab.tape') !== '0';
-  shell(`<p class="meta">한 번 훑어보세요(약 1분). 줄을 누르면 가린 뜻이 보입니다.</p>
+  shell(`<p class="meta">학습지 그대로예요. 뜻을 가리고 떠올려 본 뒤 줄을 눌러 확인하세요.</p>
     <label class="sw"><input type="checkbox" id="tape" ${tape ? 'checked' : ''}><span></span> 테이프(뜻 가리기)</label>
-    <ul id="pv" class="${tape ? 'tape' : ''}">${p.items.map(cardRow).join('')}</ul>
-    <div class="btns sticky"><button id="go" class="primary">다 봤어요 ▶</button></div>`, { bar: false });
+    <div id="pv" class="ws ${tape ? 'tape' : ''}">${worksheetHtml(p.items)}</div>
+    <div class="btns sticky"><button id="go" class="primary">다 외웠어요 ▶</button></div>`, { bar: false });
   const ul = document.getElementById('pv'); const box = document.getElementById('tape');
   box.addEventListener('change', () => {
     ul.classList.toggle('tape', box.checked);
-    ul.querySelectorAll('li.show').forEach((li) => li.classList.remove('show'));
+    ul.querySelectorAll('.r.show').forEach((li) => li.classList.remove('show'));
     ls.set('vocab.tape', box.checked ? '1' : '0');
   });
-  ul.addEventListener('click', (e) => { const li = e.target.closest('li'); if (li) { li.classList.toggle('show'); feedback('tap'); } });
+  ul.addEventListener('click', (e) => { const li = e.target.closest('.r'); if (li) { li.classList.toggle('show'); feedback('tap'); } });
   document.getElementById('go').addEventListener('click', nextPhase);
 }
 

@@ -26,6 +26,19 @@ export function rootNote(c) {
   return '';
 }
 
+// 학습지 원본 그대로: 섹션 제목(연결사·어원 ante- = 먼저…·Idioms 등) 아래에 "영어 | 뜻" 줄. 뜻 칸은 테이프로 가린다.
+export function worksheetHtml(cards) {
+  const left = (c) => (c.type === 'antonym' ? `${esc(c.a)} ↔ ${esc(c.b)}` : c.type === 'root' && c.morphs ? c.morphs.map(esc).join(' / ') : esc(c.front));
+  const right = (c) => (c.type === 'antonym' ? `${esc(c.aKo)} ↔ ${esc(c.bKo)}` : esc(c.back));
+  let out = ''; let key = null;
+  for (const c of cards) {
+    const k = `${c.type}|${c.group ?? ''}`;
+    if (k !== key) { key = k; out += `<h3 class="sec t-${c.type}">${esc(TYPE_LABEL[c.type] ?? c.type)}${c.group ? ` <span>${esc(c.group)}</span>` : ''}</h3>`; }
+    out += `<div class="r"><div class="f">${left(c)}</div><div class="b">${right(c)}</div></div>`;
+  }
+  return out;
+}
+
 export function cardRow(c) {
   const sub = rootNote(c);
   return `<li><b class="tag">${TYPE_LABEL[c.type] ?? c.type}</b><div class="f">${frontHtml(c)}${sub ? `<small>${sub}</small>` : ''}</div><div class="b">${esc(c.back)}</div></li>`;

@@ -58,6 +58,16 @@ a.nav{display:inline-block;margin:0 0 12px;color:var(--pri)}
 ul.tape li{cursor:pointer}ul.tape li .b{transition:background .2s,color .2s}
 ul.tape li:not(.show) .b{background:var(--line);color:transparent;border-radius:6px;user-select:none}
 
+/* 암기: 학습지 원본 + 테이프 */
+.ws{background:var(--card);border-radius:18px;padding:6px 12px 10px;box-shadow:var(--shadow)}
+.ws .sec{font-size:13px;margin:14px 0 4px;padding:6px 10px;border-radius:10px;background:var(--soft);color:var(--pri)}
+.ws .sec span{font-weight:400;color:var(--fg)}
+.ws .r{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;padding:9px 4px;border-bottom:1px solid var(--line);align-items:center}
+.ws .r:last-child{border-bottom:0}
+.ws .f{font-weight:600;overflow-wrap:anywhere}.ws .b{color:var(--fg);overflow-wrap:anywhere;transition:background .2s,color .2s}
+.ws.tape .r{cursor:pointer}
+.ws.tape .r:not(.show) .b{background:var(--line);color:transparent;border-radius:6px;user-select:none}
+
 /* 암기 카드(뒤집기 + 밀기) */
 .deck{position:relative;height:min(58vh,440px);margin:4px 0 2px}
 .card{position:absolute;inset:0;border-radius:24px;background:var(--card);box-shadow:var(--shadow)}
