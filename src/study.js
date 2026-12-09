@@ -28,6 +28,7 @@ let sess = null, timer = null, saved = null, unbind = null;
 const ls = { get: (k, d = null) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* 무시 */ } } };
 const examDay = () => { const v = ls.get('examDay'); if (!v) return null; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
 const ttsOn = () => ls.get('tts') === '1';
+const writeDir = () => (ls.get('vocab.dir') === 'en2ko' ? 'en2ko' : 'ko2en');
 const builtin = () => Object.values(DAYS).flatMap((t) => parseDay(t).cards);
 const cleanup = () => { unbind?.(); unbind = null; };
 
@@ -245,8 +246,15 @@ function interlude(prev, p) {
   const mins = Math.max(1, Math.round(p.items.reduce((a, c) => a + (c.type === 'antonym' ? 20 : 12), 0) / 60));
   shell(`<div class="inter pop"><div class="big-emoji">✍️</div><h2>암기 끝!</h2>
     ${r.length ? `<p>알아요 <b class="c-know">${know}</b> · 몰라요 <b class="c-dunno">${r.length - know}</b></p>` : ''}
-    <p class="meta">이제 쓰기 ${p.items.length}문제 (약 ${mins}분)<br>반의어와 Idioms는 모두 나옵니다.</p>
+    <p class="meta">이제 쓰기 ${p.items.length}문제 (약 ${mins}분)</p>
+    <div class="seg" role="group" aria-label="쓰기 방향"><button data-dir="ko2en" class="${writeDir() === 'ko2en' ? 'on' : ''}">한 → 영<small>뜻을 보고 영어 쓰기</small></button><button data-dir="en2ko" class="${writeDir() === 'en2ko' ? 'on' : ''}">영 → 한<small>영어를 보고 뜻 쓰기</small></button></div>
+    <p class="meta">반의어와 Idioms는 시험 형식 그대로 나와요.</p>
     <div class="btns"><button id="go" class="primary">쓰기 시작</button></div></div>`);
+  root.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
+    ls.set('vocab.dir', b.dataset.dir);
+    root.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x === b));
+    feedback('tap');
+  }));
   document.getElementById('go').addEventListener('click', step);
 }
 
@@ -283,10 +291,10 @@ function renderPreview(p) {
   const ul = document.getElementById('pv'); const box = document.getElementById('tape');
   box.addEventListener('change', () => {
     ul.classList.toggle('tape', box.checked);
-    ul.querySelectorAll('.r.show').forEach((li) => li.classList.remove('show'));
+    ul.querySelectorAll('.b.show').forEach((td) => td.classList.remove('show'));
     ls.set('vocab.tape', box.checked ? '1' : '0');
   });
-  ul.addEventListener('click', (e) => { const li = e.target.closest('.r'); if (li) { li.classList.toggle('show'); feedback('tap'); } });
+  ul.addEventListener('click', (e) => { const td = e.target.closest('td'); const b = td && (td.classList.contains('b') ? td : td.nextElementSibling?.classList.contains('b') ? td.nextElementSibling : null); if (b) { b.classList.toggle('show'); feedback('tap'); } });
   document.getElementById('go').addEventListener('click', nextPhase);
 }
 
@@ -306,9 +314,12 @@ function renderFlip(card) {
 }
 
 /* ---------- 쓰기(스펠링·반의어·뜻·빈칸) ---------- */
-function typedKind(card) {
+// 쓰기 방향(한→영 / 영→한)은 단어·연결사·어원·속담·표현에 적용한다.
+// 반의어(스펠링 + 뜻)와 Idioms(문장 보고 뜻)는 시험 형식 그대로라 방향과 무관하다.
+function typedKind(card, dir = 'ko2en') {
   if (card.type === 'antonym') return 'antonym';
-  if (card.type === 'idiom' || card.type === 'expression') return 'meaning';
+  if (card.type === 'idiom') return 'meaning';
+  if (dir === 'en2ko') return 'meaning';
   if (card.type === 'proverb') return 'cloze';
   return 'spell';
 }
@@ -317,7 +328,7 @@ const spkBtn = (w = '') => (canSpeak() ? `<button class="spk inline" data-word="
 
 function renderTyped(card) {
   const p = sess.cur;
-  const kind = typedKind(card);
+  const kind = typedKind(card, p.id === 'write' ? writeDir() : 'ko2en');
   const cloze = kind === 'cloze' ? makeCloze(card) : null;
   const rev = kind === 'antonym' && hash(`${card.id}:${p.run.attempts(card.id)}:${sess.t0}`) % 2 === 1;
   const show = kind === 'antonym' ? (rev ? { w: card.b, ko: card.bKo } : { w: card.a, ko: card.aKo }) : null;

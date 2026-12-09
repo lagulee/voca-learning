@@ -26,17 +26,43 @@ export function rootNote(c) {
   return '';
 }
 
-// 학습지 원본 그대로: 섹션 제목(연결사·어원 ante- = 먼저…·Idioms 등) 아래에 "영어 | 뜻" 줄. 뜻 칸은 테이프로 가린다.
+// 학습지 원본 그대로: 4칸 표(영어|뜻|영어|뜻). 연결사·심경은 두 줄을 한 행에, 어원은 어근·뜻을 세로로 합친 칸,
+// Idioms·속담·반의어·표현은 영어 칸(2칸) | 뜻 칸(2칸). 뜻 칸(.b)은 테이프로 가리고 눌러서 하나씩 연다.
+const SHEET_TITLE = { connective: '자주 출제되는 연결사', mood: '심경 변화에 자주 나오는 어휘', root: '어원', idiom: 'Idioms', proverb: '속담', antonym: '자주 출제되는 반의어', expression: '표현' };
 export function worksheetHtml(cards) {
-  const left = (c) => (c.type === 'antonym' ? `${esc(c.a)} ↔ ${esc(c.b)}` : c.type === 'root' && c.morphs ? c.morphs.map(esc).join(' / ') : esc(c.front));
-  const right = (c) => (c.type === 'antonym' ? `${esc(c.aKo)} ↔ ${esc(c.bKo)}` : esc(c.back));
-  let out = ''; let key = null;
-  for (const c of cards) {
-    const k = `${c.type}|${c.group ?? ''}`;
-    if (k !== key) { key = k; out += `<h3 class="sec t-${c.type}">${esc(TYPE_LABEL[c.type] ?? c.type)}${c.group ? ` <span>${esc(c.group)}</span>` : ''}</h3>`; }
-    out += `<div class="r"><div class="f">${left(c)}</div><div class="b">${right(c)}</div></div>`;
+  const f = (c, n = 1) => `<td class="f"${n > 1 ? ` colspan="${n}"` : ''}>${esc(c)}</td>`;
+  const b = (c, n = 1) => `<td class="b"${n > 1 ? ` colspan="${n}"` : ''}>${esc(c)}</td>`;
+  let out = '<table class="wt"><colgroup><col style="width:25%"><col style="width:25%"><col style="width:25%"><col style="width:25%"></colgroup>';
+  for (let i = 0; i < cards.length;) {
+    const c = cards[i];
+    const t = c.type;
+    let j = i;
+    while (j < cards.length && cards[j].type === t && (t !== 'expression' || cards[j].group === c.group)) j++;
+    const run = cards.slice(i, j);
+    out += `<tr class="sec t-${t}"><th colspan="4">${esc(SHEET_TITLE[t] ?? t)}${t === 'expression' && c.group ? ` <span>${esc(c.group)}</span>` : ''}</th></tr>`;
+    if (t === 'connective' || t === 'mood') {
+      for (let k = 0; k < run.length; k += 2) {
+        const x = run[k], y = run[k + 1];
+        out += `<tr>${f(x.front)}${b(x.back)}${y ? f(y.front) + b(y.back) : '<td></td><td></td>'}</tr>`;
+      }
+    } else if (t === 'root' && !run[0].morphs) {
+      for (let k = 0; k < run.length;) {
+        let m = k;
+        while (m < run.length && run[m].root === run[k].root && run[m].rootMean === run[k].rootMean) m++;
+        const n = m - k;
+        for (let q = k; q < m; q++) {
+          out += '<tr>' + (q === k ? `<td class="f root" rowspan="${n}">${esc(run[k].root)}</td><td class="b root" rowspan="${n}">${esc(run[k].rootMean)}</td>` : '') + `${f(run[q].front)}${b(run[q].back)}</tr>`;
+        }
+        k = m;
+      }
+    } else {
+      for (const x of run) {
+        out += x.type === 'antonym' ? `<tr>${f(`${x.a} ↔ ${x.b}`, 2)}${b(`${x.aKo} ↔ ${x.bKo}`, 2)}</tr>` : `<tr>${f(x.type === 'root' && x.morphs ? x.morphs.join(' / ') : x.front, 2)}${b(x.back, 2)}</tr>`;
+      }
+    }
+    i = j;
   }
-  return out;
+  return out + '</table>';
 }
 
 export function cardRow(c) {
