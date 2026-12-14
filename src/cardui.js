@@ -94,7 +94,7 @@ export function ringHtml(p, label) {
 }
 
 export function confettiHtml(n = 36) {
-  const colors = ['#4f6bff', '#ff5a6e', '#ffc23d', '#20c58a', '#a35bff'];
+  const colors = ['#1f4fd8', '#e03a2f', '#ffe35a', '#0b8a6a', '#14213d'];
   let s = '';
   for (let i = 0; i < n; i++) {
     const left = (i * 37) % 100; const delay = (i % 9) * 0.07; const rot = (i * 53) % 360; const dur = 1.1 + (i % 5) * 0.18;
