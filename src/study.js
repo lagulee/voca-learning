@@ -17,10 +17,11 @@ import { canSpeak, speak } from './speech.js';
 import { pickWrite, estimateDay, DAY_GOAL_SEC, REVIEW_CAP_IN_DAY } from './plan.js';
 import { feedback, fxOn, setFx } from './fx.js';
 import { flipCardHtml, bindSwipe, ringHtml, confettiHtml } from './cardui.js';
+import { makeChoice, choiceSeed } from './scaffold.js';
 
 const store = createStore();
 const root = document.getElementById('app');
-const PHASE_NAME = { review: '복습', preview: '암기', recall: '암기', write: '쓰기', spell: '스펠링', roots: '어원 문제', rules: '접미사 규칙', exam: '모의시험', weak: '오답 노트', cram: '시험 대비' };
+const PHASE_NAME = { review: '복습', preview: '암기', recall: '암기', pick: '객관식', write: '쓰기', spell: '스펠링', roots: '어원 문제', rules: '접미사 규칙', exam: '모의시험', weak: '오답 노트', cram: '시험 대비' };
 
 let cards = [], byId = new Map(), states = new Map();
 let sess = null, timer = null, saved = null, unbind = null;
@@ -28,6 +29,8 @@ let sess = null, timer = null, saved = null, unbind = null;
 const ls = { get: (k, d = null) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* 무시 */ } } };
 const examDay = () => { const v = ls.get('examDay'); if (!v) return null; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
 const ttsOn = () => ls.get('tts') === '1';
+const MODES = [['p', '암기', '학습지를 보며 외우기'], ['c', '객관식', '보기 4개 중에서 고르기'], ['w', '주관식', '직접 쓰기']];
+const modesSel = () => { const v = ls.get('vocab.modes') ?? 'p,c,w'; const a = v.split(',').filter((x) => 'pcw'.includes(x) && x); return a.length ? a : ['p', 'c', 'w']; };
 const writeDir = () => (ls.get('vocab.dir') === 'en2ko' ? 'en2ko' : 'ko2en');
 const builtin = () => Object.values(DAYS).flatMap((t) => parseDay(t).cards);
 const cleanup = () => { unbind?.(); unbind = null; };
@@ -58,7 +61,7 @@ async function home() {
     const all = cards.filter((c) => c.day === d);
     const learned = all.filter((c) => states.has(c.id)).length;
     const min = Math.max(1, Math.round(estimateDay(all) / 60));
-    return `<button class="tile" data-day="${d}"><b>DAY ${d}</b><span>${all.length}장 · 약 ${min}분</span>
+    return `<button class="tile" data-day="${d}"><b>DAY ${d}</b><span>${all.length}장</span>
       <div class="meter"><i style="width:${Math.round((learned / all.length) * 100)}%"></i></div><small>${learned ? `학습 ${Math.round((learned / all.length) * 100)}%` : '새 DAY'}</small></button>`;
   }).join('');
   root.innerHTML = `
@@ -71,7 +74,7 @@ async function home() {
       <div class="row2"><div><b>복습할 카드 ${due.length}장</b><small>취약 ${due.filter((s) => s.weak).length}장 · DAY 학습 앞에 최대 ${REVIEW_CAP_IN_DAY}장</small></div>
       <button id="rv" class="${due.length ? 'primary' : ''}" ${due.length ? '' : 'disabled'}>복습만</button></div>
     </div>
-    <h2>DAY 학습 <small>DAY 하나 약 10분</small></h2>
+    <h2>DAY 학습</h2>
     <div class="grid">${tiles || `<div class="panel"><p class="empty">저장된 단어가 없습니다.</p>${bi.length ? '<button id="seed" class="primary">내장 고등 1단계 DAY 1~15 불러오기</button>' : '<p class="meta">아래 "기록 가져오기"로 단어 파일(JSON)을 불러오세요.</p>'}</div>`}</div>
     <h2>따로 연습</h2>
     <div class="btns"><button id="wk" ${weak.length ? '' : 'disabled'}>오답 노트 ${weak.length}</button><button id="st">통계</button>${cards.some((c) => c.morphs || c.type === 'suffix') ? '<button id="pr">어원·접미사</button>' : ''}</div>
@@ -87,17 +90,17 @@ async function home() {
       <div class="btns"><button id="exp">기록 내보내기</button><button id="imp">기록 가져오기</button><input type="file" id="impf" accept="application/json,.json" hidden></div>
       <p class="meta" id="note"></p></details>`;
   const on = (id, fn, ev = 'click') => document.getElementById(id)?.addEventListener(ev, fn);
-  root.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => start(Number(b.dataset.day))));
+  root.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => renderSetup(Number(b.dataset.day))));
   on('seed', async () => { await store.putCards(bi); home(); });
   on('swap', async () => {
-    if (!confirm('예전 단어와 그 학습 기록을 지우고 고등 1단계 단어로 바꿉니다.')) return;
+    if (!(await askOk('예전 단어와 그 학습 기록을 지우고 고등 1단계 단어로 바꿉니다.'))) return;
     const keep = [...states.values()].filter((s) => biIds.has(s.id));
     await store.importAll({ cards: bi, states: keep, logs: await store.listLogs() });
     await store.clearSession().catch(() => {});
     home();
   });
   on('resume', resume);
-  on('discard', async () => { if (confirm('하던 학습을 버릴까요? (이미 저장된 복습 기록은 유지됩니다)')) { await store.clearSession(); home(); } });
+  on('discard', async () => { if (await askOk('하던 학습을 버릴까요? (이미 저장된 복습 기록은 유지됩니다)', { ok: '버리기' })) { await store.clearSession(); home(); } });
   on('rv', () => start(null));
   const boxes = [...root.querySelectorAll('[data-cram]')];
   boxes.forEach((b) => b.addEventListener('change', () => { document.getElementById('cram').disabled = !boxes.some((x) => x.checked); }));
@@ -113,20 +116,39 @@ async function home() {
 }
 
 /* ---------- 세션 ---------- */
-function start(day) {
+// DAY를 누르면 먼저 학습 방법(암기·객관식·주관식)과 방향(한→영·영→한)을 고른다.
+function renderSetup(day) {
+  const sel = new Set(modesSel());
+  const n = cards.filter((c) => c.day === day).length;
+  const draw = () => {
+    const dirOn = sel.has('c') || sel.has('w');
+    root.innerHTML = `<div class="top"><button class="x" id="back" aria-label="뒤로">✕</button><b>DAY ${day}</b><span class="cnt">${n}장</span></div>
+      <h2>학습 방법 <small>여러 개 고르면 암기 → 객관식 → 주관식 순서로 해요</small></h2>
+      <div class="modes">${MODES.map(([k, name, desc]) => `<button class="mode${sel.has(k) ? ' on' : ''}" data-k="${k}" aria-pressed="${sel.has(k)}"><b>${name}</b><small>${desc}</small></button>`).join('')}</div>
+      ${dirOn ? `<h2>방향</h2><div class="seg" role="group" aria-label="방향"><button data-dir="ko2en" class="${writeDir() === 'ko2en' ? 'on' : ''}">한 → 영<small>뜻을 보고 영어</small></button><button data-dir="en2ko" class="${writeDir() === 'en2ko' ? 'on' : ''}">영 → 한<small>영어를 보고 뜻</small></button></div>` : ''}
+      <div class="btns"><button id="go" class="primary" ${sel.size ? '' : 'disabled'}>시작</button></div>`;
+    root.querySelectorAll('.mode').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.k; sel.has(k) ? sel.delete(k) : sel.add(k); feedback('tap'); draw(); }));
+    root.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => { ls.set('vocab.dir', b.dataset.dir); feedback('tap'); draw(); }));
+    document.getElementById('back').addEventListener('click', home);
+    document.getElementById('go').addEventListener('click', () => {
+      ls.set('vocab.modes', MODES.map(([k]) => k).filter((k) => sel.has(k)).join(','));
+      start(day, { pre: sel.has('p'), choose: sel.has('c'), write: sel.has('w') });
+    });
+  };
+  draw();
+}
+
+function start(day, o = { pre: true, choose: false, write: true }) {
   const now = Date.now();
   let due = dueCards([...states.values()], now).map((s) => byId.get(s.id)).filter(Boolean);
   const todays = day == null ? [] : cards.filter((c) => c.day === day);
   if (todays.length) due = due.filter((c) => c.day !== day).slice(0, REVIEW_CAP_IN_DAY);
   const phases = [];
-  if (due.length) phases.push({ id: 'review', items: due, mode: 'typed', hints: true, updates: true });
+  if (due.length && (day == null || o.write)) phases.push({ id: 'review', items: due, mode: 'typed', hints: true, updates: true });
   if (todays.length) {
-    phases.push({ id: 'preview', items: todays });
-    const rq = makeRootQuestions(todays, cards, 6, now + 3);
-    if (rq.length) phases.push({ id: 'roots', items: rq, mode: 'mcq' });
-    const ri = makeRuleItems(todays, 8, now + 4);
-    if (ri.length) phases.push({ id: 'rules', items: ri, mode: 'rule' });
-    phases.push({ id: 'write', items: [], lazy: true, mode: 'typed', hints: true, updates: true, rounds: true });
+    if (o.pre) phases.push({ id: 'preview', items: todays });
+    if (o.choose) phases.push({ id: 'pick', items: shuffle(todays, now + 5), mode: 'pick', rounds: true });
+    if (o.write) phases.push({ id: 'write', items: [], lazy: true, mode: 'typed', hints: true, updates: true, rounds: true });
   }
   launch(day, phases, now);
 }
@@ -144,8 +166,8 @@ async function resume() {
   if (sess.cur.id === 'preview') renderPreview(sess.cur); else step();
 }
 
-function launch(day, phases, now) {
-  if (saved && !confirm('하던 학습이 있습니다. 새로 시작하면 그 진행은 사라집니다. 계속할까요?')) return;
+async function launch(day, phases, now) {
+  if (saved && !(await askOk('하던 학습이 있습니다. 새로 시작하면 그 진행은 사라집니다. 계속할까요?', { ok: '새로 시작' }))) return;
   sess = { day, phases, pi: -1, t0: now, seen: new Set(), done: [] };
   clearInterval(timer); timer = setInterval(tick, 1000);
   nextPhase();
@@ -171,7 +193,7 @@ async function importBackup(file) {
   try { data = JSON.parse(await file.text()); } catch { note.textContent = '파일을 읽지 못했습니다(JSON 형식이 아님).'; return; }
   const v = validateBackup(data);
   if (!v.ok) { note.textContent = v.error; return; }
-  if (!confirm(`지금 기록을 지우고 이 파일로 바꿉니다. (카드 ${v.counts.cards}장, 상태 ${v.counts.states}개, 기록 ${v.counts.logs}개)`)) return;
+  if (!(await askOk(`지금 기록을 지우고 이 파일로 바꿉니다. (카드 ${v.counts.cards}장, 상태 ${v.counts.states}개, 기록 ${v.counts.logs}개)`))) return;
   await store.importAll(data);
   await store.clearSession().catch(() => {});
   ls.set('examDay', data.settings?.examDay || null);
@@ -212,11 +234,11 @@ function tick() {
 
 /* ---------- 단계 전환 ---------- */
 function buildWrite(p) {
-  const recall = sess.phases.find((x) => x.id === 'recall' || x.id === 'preview');
+  const recall = sess.phases.find((x) => x.id === 'recall');
   const grades = recall?.run?.results?.() ?? new Map();
-  const todays = recall ? recall.items : [];
+  const todays = cards.filter((c) => c.day === sess.day);
   const review0 = sess.phases.find((x) => x.id === 'review');
-  const { items } = pickWrite(todays, { recallGrades: grades, written: new Set([...states.values()].filter((s) => s.lastReview != null).map((s) => s.id)), reviewCount: review0?.items.length ?? 0 });
+  const { items } = pickWrite(todays, { recallGrades: grades, written: new Set([...states.values()].filter((s) => s.lastReview != null).map((s) => s.id)), reviewCount: review0?.items.length ?? 0, budgetSec: Infinity });
   const inWrite = new Set(items.map((c) => c.id));
   // 쓰기에서 빠진 카드는 암기 결과로 복습 일정을 잡는다(알아요 → 알았다).
   for (const c of todays) if (!inWrite.has(c.id) && grades.has(c.id)) record(c, grades.get(c.id), true);
@@ -236,26 +258,7 @@ function nextPhase() {
   if (!p.items.length) return nextPhase();
   p.run = createRun(p.items, { rounds: !!p.rounds });
   persist();
-  if ((prev?.id === 'recall' || prev?.id === 'preview') && p.id === 'write') return interlude(prev, p);
   step();
-}
-
-function interlude(prev, p) {
-  const r = prev.run ? [...prev.run.results().values()] : [];
-  const know = r.filter((g) => g === 2).length;
-  const mins = Math.max(1, Math.round(p.items.reduce((a, c) => a + (c.type === 'antonym' ? 20 : 12), 0) / 60));
-  shell(`<div class="inter pop"><div class="big-emoji">✍️</div><h2>암기 끝!</h2>
-    ${r.length ? `<p>알아요 <b class="c-know">${know}</b> · 몰라요 <b class="c-dunno">${r.length - know}</b></p>` : ''}
-    <p class="meta">이제 쓰기 ${p.items.length}문제 (약 ${mins}분)</p>
-    <div class="seg" role="group" aria-label="쓰기 방향"><button data-dir="ko2en" class="${writeDir() === 'ko2en' ? 'on' : ''}">한 → 영<small>뜻을 보고 영어 쓰기</small></button><button data-dir="en2ko" class="${writeDir() === 'en2ko' ? 'on' : ''}">영 → 한<small>영어를 보고 뜻 쓰기</small></button></div>
-    <p class="meta">반의어와 Idioms는 시험 형식 그대로 나와요.</p>
-    <div class="btns"><button id="go" class="primary">쓰기 시작</button></div></div>`);
-  root.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
-    ls.set('vocab.dir', b.dataset.dir);
-    root.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x === b));
-    feedback('tap');
-  }));
-  document.getElementById('go').addEventListener('click', step);
 }
 
 function shell(html, { bar = true } = {}) {
@@ -277,6 +280,7 @@ function step() {
   if (!card) return nextPhase();
   if (p.mode === 'flip') return renderFlip(card);
   if (p.mode === 'mcq') return renderMcq(card);
+  if (p.mode === 'pick') return renderPick(card);
   if (p.mode === 'rule') return renderRule(card);
   return renderTyped(card);
 }
@@ -427,6 +431,44 @@ function renderMcq(q) {
   unbind = () => document.removeEventListener('keydown', onKey);
 }
 
+/* ---------- 고르기(중간 단계): 영→한, 한→영 4지선다 ---------- */
+function renderPick(card) {
+  const p = sess.cur;
+  const dir = writeDir() === 'en2ko' ? 'ek' : 'ke';
+  const q = makeChoice(card, dir, cards, choiceSeed(card, p.run.attempts(card.id), sess.t0));
+  if (!q) { p.run.submit(2); persist(); return step(); }   // 오답으로 쓸 단어가 모자라면 건너뛴다
+  const chip = `<span class="chip t-${card.type}">${esc(TYPE_LABEL[card.type] ?? card.type)}</span>`;
+  const again = p.run.attempts(card.id) > 0 ? '<span class="chip again">다시</span>' : '';
+  const ask = dir === 'ek'
+    ? `<div class="qen">${esc(card.front)} ${spkBtn()}</div>${ipaHtml(card)}<p class="ask">뜻을 고르세요</p>`
+    : `<div class="qko">${esc(card.back)}</div><p class="ask">영어를 고르세요</p>`;
+  const opts = q.options.map((o, i) => `<button class="opt${dir === 'ke' ? ' en' : ''}" data-i="${i}">${i + 1}. ${esc(o)}</button>`).join('');
+  shell(`<div class="qcard enter">${chip}${again}${ask}<div id="opts">${opts}</div></div>`);
+  root.querySelectorAll('.spk').forEach((b) => b.addEventListener('click', () => speak(card)));
+  let timer2 = null; let left = false;
+  const go = () => { if (left) return; left = true; clearTimeout(timer2); document.removeEventListener('keydown', onNext); step(); };
+  const onNext = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+  const pick = (i) => {
+    document.removeEventListener('keydown', onKey);
+    const ok = i === q.answer;
+    feedback(ok ? 'correct' : 'wrong');
+    p.run.submit(ok ? 2 : 0); persist();
+    root.querySelectorAll('.opt').forEach((b) => {
+      b.disabled = true;
+      if (Number(b.dataset.i) === q.answer) b.classList.add('right'); else if (Number(b.dataset.i) === i) b.classList.add('wrong');
+    });
+    if (ttsOn() && dir === 'ek') speak(card);
+    if (ok) { timer2 = setTimeout(go, 650); return; }
+    root.querySelector('#opts').insertAdjacentHTML('afterend', '<div class="btns"><button id="nx" class="primary">다음</button></div>');
+    document.getElementById('nx').addEventListener('click', go);
+    setTimeout(() => document.addEventListener('keydown', onNext), 0);
+  };
+  const onKey = (e) => { if ('1234'.includes(e.key) && e.key) pick(Number(e.key) - 1); };
+  root.querySelectorAll('.opt').forEach((b) => b.addEventListener('click', () => pick(Number(b.dataset.i))));
+  document.addEventListener('keydown', onKey);
+  unbind = () => { clearTimeout(timer2); document.removeEventListener('keydown', onKey); document.removeEventListener('keydown', onNext); };
+}
+
 /* ---------- 접미사 규칙(옛 형식 카드) ---------- */
 function renderRule(card) {
   let hint = 0;
@@ -475,9 +517,9 @@ async function finish() {
     const v = [...r.values()];
     return { n: v.length, ok: v.filter((g) => g === 2).length, ids: [...r.entries()].filter(([, g]) => g === 0).map(([k]) => k) };
   };
-  const rv = stat('review'), rc = stat('recall'), wr = stat('write'), rt = stat('roots'), ru = stat('rules'), wk = stat('weak'), cr = stat('cram');
-  const main = wr ?? cr ?? wk ?? rv ?? rt ?? rc;
-  const weak = [...new Set([...(rv?.ids ?? []), ...(wr?.ids ?? []), ...(wk?.ids ?? []), ...(cr?.ids ?? [])])].map((id) => byId.get(id)).filter(Boolean);
+  const rv = stat('review'), rc = stat('recall'), wr = stat('write'), rt = stat('roots'), ru = stat('rules'), wk = stat('weak'), cr = stat('cram'), pk = stat('pick');
+  const main = wr ?? pk ?? cr ?? wk ?? rv ?? rt ?? rc;
+  const weak = [...new Set([...(rv?.ids ?? []), ...(pk?.ids ?? []), ...(wr?.ids ?? []), ...(wk?.ids ?? []), ...(cr?.ids ?? [])])].map((id) => byId.get(id)).filter(Boolean);
   const eod = addDays(startOfDay(Date.now()), 2);
   const tomorrow = [...states.values()].filter((s) => s.due < eod && s.lastReview != null).length;
   const brief = (x) => x && { n: x.n, ok: x.ok };
@@ -487,10 +529,11 @@ async function finish() {
   const ratio = main ? main.ok / Math.max(1, main.n) : 1;
   feedback('done');
   root.innerHTML = `${ratio >= 0.8 ? confettiHtml() : ''}<div class="result pop"><h1>${sess.day != null ? `DAY ${sess.day} ` : ''}완료</h1>
-    ${ringHtml(ratio, '첫 시도 정답')}
+    ${main ? ringHtml(ratio, '첫 시도 정답') : '<div class="big-emoji">📖</div>'}
     <table class="sum"><tr><td>걸린 시간</td><td>${mm}</td></tr>
     ${rv ? `<tr><td>복습</td><td>${pct(rv)}</td></tr>` : ''}
     ${rc ? `<tr><td>암기 알아요</td><td>${pct(rc)}</td></tr>` : ''}
+    ${pk ? `<tr><td>객관식 첫 시도</td><td>${pct(pk)}</td></tr>` : ''}
     ${wr ? `<tr><td>쓰기 첫 시도</td><td>${pct(wr)}</td></tr>` : ''}
     ${rt ? `<tr><td>어원 문제</td><td>${pct(rt)}</td></tr>` : ''}
     ${ru ? `<tr><td>접미사 규칙</td><td>${pct(ru)}</td></tr>` : ''}
