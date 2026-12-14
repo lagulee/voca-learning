@@ -17,10 +17,11 @@ import { canSpeak, speak } from './speech.js';
 import { pickWrite, estimateDay, DAY_GOAL_SEC, REVIEW_CAP_IN_DAY } from './plan.js';
 import { feedback, fxOn, setFx } from './fx.js';
 import { flipCardHtml, bindSwipe, ringHtml, confettiHtml } from './cardui.js';
+import { pickScaffold, makeChoice, choiceSeed } from './scaffold.js';
 
 const store = createStore();
 const root = document.getElementById('app');
-const PHASE_NAME = { review: '복습', preview: '암기', recall: '암기', write: '쓰기', spell: '스펠링', roots: '어원 문제', rules: '접미사 규칙', exam: '모의시험', weak: '오답 노트', cram: '시험 대비' };
+const PHASE_NAME = { review: '복습', preview: '암기', recall: '암기', pick1: '고르기 (영→한)', pick2: '고르기 (한→영)', hint: '힌트 쓰기', write: '쓰기', spell: '스펠링', roots: '어원 문제', rules: '접미사 규칙', exam: '모의시험', weak: '오답 노트', cram: '시험 대비' };
 
 let cards = [], byId = new Map(), states = new Map();
 let sess = null, timer = null, saved = null, unbind = null;
@@ -28,6 +29,7 @@ let sess = null, timer = null, saved = null, unbind = null;
 const ls = { get: (k, d = null) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* 무시 */ } } };
 const examDay = () => { const v = ls.get('examDay'); if (!v) return null; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
 const ttsOn = () => ls.get('tts') === '1';
+const stepsOn = () => ls.get('vocab.steps') !== '0';
 const writeDir = () => (ls.get('vocab.dir') === 'en2ko' ? 'en2ko' : 'ko2en');
 const builtin = () => Object.values(DAYS).flatMap((t) => parseDay(t).cards);
 const cleanup = () => { unbind?.(); unbind = null; };
@@ -81,6 +83,7 @@ async function home() {
       <label class="chk">시험 날짜 <input type="date" id="exam" value="${esc(ls.get('examDay', ''))}"></label>
       <p class="meta">시험 날짜를 정하면 복습이 시험 전날까지 몰리도록 당겨집니다.</p></details>
     <details class="panel"><summary>설정 · 기록 관리</summary>
+      <label class="sw"><input type="checkbox" id="steps" ${stepsOn() ? 'checked' : ''}><span></span> 쓰기 전에 고르기·힌트 연습 (처음엔 켜 두세요)</label>
       <label class="sw"><input type="checkbox" id="fx-sound" ${fxOn('sound') ? 'checked' : ''}><span></span> 효과음</label>
       <label class="sw"><input type="checkbox" id="fx-haptic" ${fxOn('haptic') ? 'checked' : ''}><span></span> 진동</label>
       ${canSpeak() ? `<label class="sw"><input type="checkbox" id="tts" ${ttsOn() ? 'checked' : ''}><span></span> 카드를 뒤집으면 발음 자동 재생</label>` : ''}
@@ -105,6 +108,7 @@ async function home() {
   on('exp', exportBackup);
   on('imp', () => document.getElementById('impf').click());
   on('impf', (e) => importBackup(e.target.files[0]), 'change');
+  on('steps', (e) => ls.set('vocab.steps', e.target.checked ? '1' : '0'), 'change');
   on('tts', (e) => ls.set('tts', e.target.checked ? '1' : '0'), 'change');
   on('fx-sound', (e) => { setFx('sound', e.target.checked); if (e.target.checked) feedback('correct'); }, 'change');
   on('fx-haptic', (e) => { setFx('haptic', e.target.checked); if (e.target.checked) feedback('know'); }, 'change');
@@ -122,6 +126,14 @@ function start(day) {
   if (due.length) phases.push({ id: 'review', items: due, mode: 'typed', hints: true, updates: true });
   if (todays.length) {
     phases.push({ id: 'preview', items: todays });
+    if (stepsOn()) {
+      // 암기 → [영→한 고르기 → 한→영 고르기 → 힌트 쓰기]를 6단어씩 묶어 돌린 뒤 쓰기로 간다.
+      for (const g of pickScaffold(todays, states, now + 5)) {
+        phases.push({ id: 'pick1', items: g, mode: 'pick', rounds: true });
+        phases.push({ id: 'pick2', items: g, mode: 'pick', rounds: true });
+        phases.push({ id: 'hint', items: g, mode: 'typed', hints: false, updates: false, rounds: true });
+      }
+    }
     const rq = makeRootQuestions(todays, cards, 6, now + 3);
     if (rq.length) phases.push({ id: 'roots', items: rq, mode: 'mcq' });
     const ri = makeRuleItems(todays, 8, now + 4);
@@ -236,7 +248,7 @@ function nextPhase() {
   if (!p.items.length) return nextPhase();
   p.run = createRun(p.items, { rounds: !!p.rounds });
   persist();
-  if ((prev?.id === 'recall' || prev?.id === 'preview') && p.id === 'write') return interlude(prev, p);
+  if (prev && p.id === 'write') return interlude(prev, p);
   step();
 }
 
@@ -244,8 +256,8 @@ function interlude(prev, p) {
   const r = prev.run ? [...prev.run.results().values()] : [];
   const know = r.filter((g) => g === 2).length;
   const mins = Math.max(1, Math.round(p.items.reduce((a, c) => a + (c.type === 'antonym' ? 20 : 12), 0) / 60));
-  shell(`<div class="inter pop"><div class="big-emoji">✍️</div><h2>암기 끝!</h2>
-    ${r.length ? `<p>알아요 <b class="c-know">${know}</b> · 몰라요 <b class="c-dunno">${r.length - know}</b></p>` : ''}
+  shell(`<div class="inter pop"><div class="big-emoji">✍️</div><h2>${prev.id === 'preview' ? '암기 끝!' : '준비 끝!'}</h2>
+    ${r.length && prev.id === 'recall' ? `<p>알아요 <b class="c-know">${know}</b> · 몰라요 <b class="c-dunno">${r.length - know}</b></p>` : ''}
     <p class="meta">이제 쓰기 ${p.items.length}문제 (약 ${mins}분)</p>
     <div class="seg" role="group" aria-label="쓰기 방향"><button data-dir="ko2en" class="${writeDir() === 'ko2en' ? 'on' : ''}">한 → 영<small>뜻을 보고 영어 쓰기</small></button><button data-dir="en2ko" class="${writeDir() === 'en2ko' ? 'on' : ''}">영 → 한<small>영어를 보고 뜻 쓰기</small></button></div>
     <p class="meta">반의어와 Idioms는 시험 형식 그대로 나와요.</p>
@@ -277,6 +289,7 @@ function step() {
   if (!card) return nextPhase();
   if (p.mode === 'flip') return renderFlip(card);
   if (p.mode === 'mcq') return renderMcq(card);
+  if (p.mode === 'pick') return renderPick(card);
   if (p.mode === 'rule') return renderRule(card);
   return renderTyped(card);
 }
@@ -284,9 +297,8 @@ function step() {
 /* ---------- 예습(테이프) ---------- */
 function renderPreview(p) {
   const tape = ls.get('vocab.tape') !== '0';
-  shell(`<p class="meta">학습지 그대로예요. 뜻을 가리고 떠올려 본 뒤 줄을 눌러 확인하세요.</p>
-    <label class="sw"><input type="checkbox" id="tape" ${tape ? 'checked' : ''}><span></span> 테이프(뜻 가리기)</label>
-    <div id="pv" class="ws ${tape ? 'tape' : ''}">${worksheetHtml(p.items)}</div>
+  shell(`<label class="sw"><input type="checkbox" id="tape" ${tape ? 'checked' : ''}><span></span> 테이프(뜻 가리기)</label>
+    <div id="pv" class="ws ${tape ? 'tape' : ''}">${worksheetHtml(p.items, window.innerWidth < 560)}</div>
     <div class="btns sticky"><button id="go" class="primary">다 외웠어요 ▶</button></div>`, { bar: false });
   const ul = document.getElementById('pv'); const box = document.getElementById('tape');
   box.addEventListener('change', () => {
@@ -347,7 +359,8 @@ function renderTyped(card) {
   const inputs = () => [...root.querySelectorAll(cloze ? 'input.blank' : 'input.ans')];
   setTimeout(() => inputs()[0]?.focus(), 30);
   root.querySelectorAll('.spk').forEach((b) => b.addEventListener('click', () => speak(card, b.dataset.word || undefined)));
-  let hints = 0;
+  let hints = p.id === 'hint' ? Math.min(MAX_HINT, 1 + p.run.attempts(card.id)) : 0;
+  if (p.id === 'hint') document.getElementById('hint').textContent = hintWord(card.front, hints);
 
   const judge = (vals) => {
     if (kind === 'cloze') { const r = checkCloze(cloze, vals); return { ok: r.ok, each: r.each }; }
@@ -362,7 +375,7 @@ function renderTyped(card) {
     document.removeEventListener('keydown', onEnter);
     const vals = inputs().map((i) => (giveUp ? '' : i.value.trim()));
     const res = judge(vals);
-    let grade = gradeTyped(res.ok, hints);
+    let grade = p.id === 'hint' ? (res.ok ? 2 : 0) : gradeTyped(res.ok, hints);
     feedback(res.ok ? 'correct' : 'wrong');
     const mine = vals.map((v, i) => (v ? `<span class="${res.each[i] ? 'ok' : 'ng strike'}">${esc(v)}</span>` : '<span class="ng">(빈칸)</span>')).join(' · ');
     const canOverride = !res.ok && !giveUp && (res.soft ?? []).some((s, i) => s && !res.each[i] && vals[i]) && res.each.every((e, i) => e || (res.soft ?? [])[i]);
@@ -426,6 +439,44 @@ function renderMcq(q) {
   root.querySelectorAll('.opt').forEach((b) => b.addEventListener('click', () => pick(Number(b.dataset.i))));
   document.addEventListener('keydown', onKey);
   unbind = () => document.removeEventListener('keydown', onKey);
+}
+
+/* ---------- 고르기(중간 단계): 영→한, 한→영 4지선다 ---------- */
+function renderPick(card) {
+  const p = sess.cur;
+  const dir = p.id === 'pick1' ? 'ek' : 'ke';
+  const q = makeChoice(card, dir, cards, choiceSeed(card, p.run.attempts(card.id), sess.t0));
+  if (!q) { p.run.submit(2); persist(); return step(); }   // 오답으로 쓸 단어가 모자라면 건너뛴다
+  const chip = `<span class="chip t-${card.type}">${esc(TYPE_LABEL[card.type] ?? card.type)}</span>`;
+  const again = p.run.attempts(card.id) > 0 ? '<span class="chip again">다시</span>' : '';
+  const ask = dir === 'ek'
+    ? `<div class="qen">${esc(card.front)} ${spkBtn()}</div>${ipaHtml(card)}<p class="ask">뜻을 고르세요</p>`
+    : `<div class="qko">${esc(card.back)}</div><p class="ask">영어를 고르세요</p>`;
+  const opts = q.options.map((o, i) => `<button class="opt${dir === 'ke' ? ' en' : ''}" data-i="${i}">${i + 1}. ${esc(o)}</button>`).join('');
+  shell(`<div class="qcard enter">${chip}${again}${ask}<div id="opts">${opts}</div></div>`);
+  root.querySelectorAll('.spk').forEach((b) => b.addEventListener('click', () => speak(card)));
+  let timer2 = null; let left = false;
+  const go = () => { if (left) return; left = true; clearTimeout(timer2); document.removeEventListener('keydown', onNext); step(); };
+  const onNext = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+  const pick = (i) => {
+    document.removeEventListener('keydown', onKey);
+    const ok = i === q.answer;
+    feedback(ok ? 'correct' : 'wrong');
+    p.run.submit(ok ? 2 : 0); persist();
+    root.querySelectorAll('.opt').forEach((b) => {
+      b.disabled = true;
+      if (Number(b.dataset.i) === q.answer) b.classList.add('right'); else if (Number(b.dataset.i) === i) b.classList.add('wrong');
+    });
+    if (ttsOn() && dir === 'ek') speak(card);
+    if (ok) { timer2 = setTimeout(go, 650); return; }
+    root.querySelector('#opts').insertAdjacentHTML('afterend', '<div class="btns"><button id="nx" class="primary">다음</button></div>');
+    document.getElementById('nx').addEventListener('click', go);
+    setTimeout(() => document.addEventListener('keydown', onNext), 0);
+  };
+  const onKey = (e) => { if ('1234'.includes(e.key) && e.key) pick(Number(e.key) - 1); };
+  root.querySelectorAll('.opt').forEach((b) => b.addEventListener('click', () => pick(Number(b.dataset.i))));
+  document.addEventListener('keydown', onKey);
+  unbind = () => { clearTimeout(timer2); document.removeEventListener('keydown', onKey); document.removeEventListener('keydown', onNext); };
 }
 
 /* ---------- 접미사 규칙(옛 형식 카드) ---------- */
