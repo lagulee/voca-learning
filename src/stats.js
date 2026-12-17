@@ -1,5 +1,5 @@
 // 통계 계산(순수 함수): 카드·학습 상태·로그 → 화면용 숫자.
-import { startOfDay, addDays } from './scheduler.js';
+import { startOfDay, addDays, forecast } from './scheduler.js';
 
 export function computeStats(cards, states, logs, now) {
   const st = new Map(states.map((s) => [s.id, s]));
@@ -40,7 +40,8 @@ export function computeStats(cards, states, logs, now) {
   }
 
   const recent = [...logs].sort((a, b) => b.at - a.at).slice(0, 8);
-  return { total: cards.length, learned: learned.length, mature: mature.length, weak: weak.length, days, groups, streak, week, recent };
+  const leechIds = learned.filter((c) => st.get(c.id).leech).map((c) => c.id);
+  return { total: cards.length, learned: learned.length, mature: mature.length, weak: weak.length, days, groups, streak, week, recent, leechIds, forecast: forecast(states, now) };
 }
 
 const TYPE_FALLBACK = { connective: '연결사', mood: '심경 어휘', proverb: '속담', root: '어원', suffix: '접미사', idiom: 'Idioms', antonym: '반의어', expression: '표현' };
@@ -49,6 +50,6 @@ const TYPE_FALLBACK = { connective: '연결사', mood: '심경 어휘', proverb:
 export function weakList(cards, states, cap = 20) {
   const st = new Map(states.map((s) => [s.id, s]));
   return cards.filter((c) => st.has(c.id) && (st.get(c.id).weak || st.get(c.id).lapses > 0))
-    .sort((a, b) => Number(st.get(b.id).weak) - Number(st.get(a.id).weak) || st.get(b.id).lapses - st.get(a.id).lapses)
+    .sort((a, b) => Number(!!st.get(b.id).leech) - Number(!!st.get(a.id).leech) || Number(st.get(b.id).weak) - Number(st.get(a.id).weak) || st.get(b.id).lapses - st.get(a.id).lapses)
     .slice(0, cap);
 }

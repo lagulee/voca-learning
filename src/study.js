@@ -3,7 +3,7 @@
 import { createStore } from './store.js';
 import { parseDay } from './parser.js';
 import { DAYS } from './days.js';
-import { newState, review, dueCards, startOfDay, addDays } from './scheduler.js';
+import { newState, review, dueCards, startOfDay, addDays, whenText } from './scheduler.js';
 import { checkTyped, gradeTyped, hintFor, hintWord, makeCloze, checkCloze, MAX_HINT, normalize, hash, variants } from './answer.js';
 import { checkMeaning } from './meaning.js';
 import { createRun, shuffle } from './session.js';
@@ -14,7 +14,7 @@ import { mcqHtml, ruleHtml, statsHtml } from './views.js';
 import { makeBackup, validateBackup, downloadJson } from './backup.js';
 import { serializeSession, restoreSession, describeSaved } from './persist.js';
 import { canSpeak, speak } from './speech.js';
-import { pickWrite, estimateDay, DAY_GOAL_SEC, REVIEW_CAP_IN_DAY } from './plan.js';
+import { pickWrite, estimateDay, DAY_GOAL_SEC, REVIEW_CAP_IN_DAY, EASY_SEC } from './plan.js';
 import { feedback, fxOn, setFx } from './fx.js';
 import { flipCardHtml, bindSwipe, ringHtml, confettiHtml } from './cardui.js';
 import { makeChoice, choiceSeed } from './scaffold.js';
@@ -27,6 +27,8 @@ let cards = [], byId = new Map(), states = new Map();
 let sess = null, timer = null, saved = null, unbind = null;
 
 const ls = { get: (k, d = null) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* 무시 */ } } };
+const srsMod = () => Number(ls.get('srsMod', '1')) || 1;
+const srsOpts = () => ({ examDay: examDay(), mod: srsMod() });
 const examDay = () => { const v = ls.get('examDay'); if (!v) return null; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
 const ttsOn = () => ls.get('tts') === '1';
 const MODES = [['p', '암기', '학습지를 보며 외우기'], ['c', '객관식', '보기 4개 중에서 고르기'], ['w', '주관식', '직접 쓰기']];
@@ -82,7 +84,8 @@ async function home() {
       <div>${days.map((d) => `<label class="chk"><input type="checkbox" data-cram value="${d}"> DAY ${d}</label>`).join(' ')}</div>
       <div class="btns"><button id="cram" disabled>시험 대비 시작</button></div>
       <label class="chk">시험 날짜 <input type="date" id="exam" value="${esc(ls.get('examDay', ''))}"></label>
-      <p class="meta">시험 날짜를 정하면 복습이 시험 전날까지 몰리도록 당겨집니다.</p></details>
+      <p class="meta">시험 날짜를 정하면 복습이 시험 전날까지 몰리도록 당겨집니다.</p>
+      <label class="chk">복습 간격 <select id="srsmod" class="sel">${[['0.8', '촘촘 (복습 많이)'], ['1', '보통'], ['1.25', '느슨 (복습 적게)']].map(([v, n]) => `<option value="${v}" ${String(srsMod()) === v ? 'selected' : ''}>${n}</option>`).join('')}</select></label></details>
     <details class="panel"><summary>설정 · 기록 관리</summary>
       <label class="sw"><input type="checkbox" id="fx-sound" ${fxOn('sound') ? 'checked' : ''}><span></span> 효과음</label>
       <label class="sw"><input type="checkbox" id="fx-haptic" ${fxOn('haptic') ? 'checked' : ''}><span></span> 진동</label>
@@ -113,6 +116,7 @@ async function home() {
   on('fx-haptic', (e) => { setFx('haptic', e.target.checked); if (e.target.checked) feedback('know'); }, 'change');
   on('wk', startWeak); on('pr', startPractice); on('st', showStats);
   on('exam', (e) => ls.set('examDay', e.target.value || null), 'change');
+  on('srsmod', (e) => ls.set('srsMod', e.target.value), 'change');
 }
 
 /* ---------- 세션 ---------- */
@@ -238,7 +242,7 @@ function buildWrite(p) {
   const grades = recall?.run?.results?.() ?? new Map();
   const todays = cards.filter((c) => c.day === sess.day);
   const review0 = sess.phases.find((x) => x.id === 'review');
-  const { items } = pickWrite(todays, { recallGrades: grades, written: new Set([...states.values()].filter((s) => s.lastReview != null).map((s) => s.id)), reviewCount: review0?.items.length ?? 0, budgetSec: Infinity });
+  const { items } = pickWrite(todays, { recallGrades: grades, written: new Set([...states.values()].filter((s) => s.lastReview != null).map((s) => s.id)), reviewCount: review0?.items.length ?? 0, budgetSec: Infinity, leech: new Set([...states.values()].filter((s) => s.leech).map((s) => s.id)) });
   const inWrite = new Set(items.map((c) => c.id));
   // 쓰기에서 빠진 카드는 암기 결과로 복습 일정을 잡는다(알아요 → 알았다).
   for (const c of todays) if (!inWrite.has(c.id) && grades.has(c.id)) record(c, grades.get(c.id), true);
@@ -351,6 +355,8 @@ function renderTyped(card) {
   setTimeout(() => inputs()[0]?.focus(), 30);
   root.querySelectorAll('.spk').forEach((b) => b.addEventListener('click', () => speak(card, b.dataset.word || undefined)));
   let hints = 0;
+  let overridden = false;
+  const tq = Date.now();
 
   const judge = (vals) => {
     if (kind === 'cloze') { const r = checkCloze(cloze, vals); return { ok: r.ok, each: r.each }; }
@@ -366,6 +372,8 @@ function renderTyped(card) {
     const vals = inputs().map((i) => (giveUp ? '' : i.value.trim()));
     const res = judge(vals);
     let grade = gradeTyped(res.ok, hints);
+    const fast = Date.now() - tq <= (EASY_SEC[kind] ?? 10) * 1000;
+    const easy = () => (grade === 2 && fast && !overridden ? 3 : grade);
     feedback(res.ok ? 'correct' : 'wrong');
     const mine = vals.map((v, i) => (v ? `<span class="${res.each[i] ? 'ok' : 'ng strike'}">${esc(v)}</span>` : '<span class="ng">(빈칸)</span>')).join(' · ');
     const canOverride = !res.ok && !giveUp && (res.soft ?? []).some((s, i) => s && !res.each[i] && vals[i]) && res.each.every((e, i) => e || (res.soft ?? [])[i]);
@@ -374,18 +382,23 @@ function renderTyped(card) {
         : `${!res.ok && vals[0] ? `<p class="mine">내 답: ${mine}</p>` : ''}${answerHtml(card)}`;
     shell(`<div class="qcard ${res.ok ? 'good' : 'bad shake'}"><div class="verdict ${res.ok ? 'ok' : 'ng'}"><span class="mark">${res.ok ? '✓' : '✕'}</span>${res.ok ? '정답' : giveUp ? '정답 확인' : '오답'}</div>${body}</div>
       <div class="btns">${canOverride ? '<button id="ov" class="ghostb">내 답도 맞아요</button>' : ''}${canSpeak() ? '<button id="sp" class="ghostb sq">🔊</button>' : ''}<button id="nx" class="primary">다음</button></div>`);
+    if (p.updates && !sess.seen.has(p.id + card.id)) {
+      const before = states.get(card.id) ?? newState(card.id, Date.now());
+      const nx = review(before, easy(), Date.now(), srsOpts());
+      document.querySelector('.qcard')?.insertAdjacentHTML('beforeend', `<p class="meta next">${easy() === 3 ? '쉬운 단어예요 · ' : ''}다음 복습 ${whenText(nx.due, Date.now())}${nx.leech && !before.leech ? '<br>자꾸 틀려서 따로 모아 둘게요' : ''}</p>`);
+    }
     if (ttsOn() && kind !== 'cloze') speak(card, want?.w);
     let left = false;
     const next = () => {
       if (left) return; left = true;
       clearTimeout(auto); document.removeEventListener('keydown', onNext);
-      record(card, grade);
+      record(card, easy());
       p.run.submit(grade); persist(); step();
     };
     const onNext = (e) => { if (e.key === 'Enter') { e.preventDefault(); next(); } };
     document.getElementById('nx').addEventListener('click', next);
     document.getElementById('sp')?.addEventListener('click', () => speak(card, want?.w));
-    document.getElementById('ov')?.addEventListener('click', () => { grade = gradeTyped(true, hints); feedback('correct'); next(); });
+    document.getElementById('ov')?.addEventListener('click', () => { grade = gradeTyped(true, hints); overridden = true; feedback('correct'); next(); });
     setTimeout(() => document.addEventListener('keydown', onNext), 0);
     const auto = res.ok ? setTimeout(next, kind === 'spell' ? 900 : 1600) : null;
     unbind = () => { clearTimeout(auto); document.removeEventListener('keydown', onNext); };
@@ -499,7 +512,7 @@ async function record(card, grade, force = false) {
   const p = sess.cur;
   if (!force && (!p.updates || sess.seen.has(p.id + card.id))) return;
   sess.seen.add(p.id + card.id);
-  const next = review(states.get(card.id) ?? newState(card.id, Date.now()), grade, Date.now(), { examDay: examDay() });
+  const next = review(states.get(card.id) ?? newState(card.id, Date.now()), grade, Date.now(), srsOpts());
   states.set(card.id, next);
   await store.putState(next);
 }
