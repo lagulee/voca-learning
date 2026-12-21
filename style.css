@@ -223,9 +223,6 @@ h2 small{word-break:keep-all;display:block;margin-top:2px}
 .sheet{position:static;background:var(--card);border:1.5px solid var(--ink);border-radius:8px;padding:6px 12px 12px;margin:14px 0 24px;box-shadow:var(--shadow)}
 .wl li{display:block}.wf{display:block}.wm.wm{width:auto}
 .mode small,.seg button small{word-break:keep-all}
-.fold-h{display:flex;justify-content:space-between;align-items:center;width:100%;gap:8px;padding:8px 4px;border:0;background:none;box-shadow:none;font-size:14px;color:var(--muted);font-weight:700;text-align:left}
-.fold-h i{font-style:normal;font-size:12px;white-space:nowrap;color:var(--pri)}
-.sheet.fold .btns{margin-top:2px}
 
 /* 암기 화면 아래 고정 줄: 테이프 스위치 + 다 외웠어요 */
 .tapebar{align-items:center;flex-wrap:nowrap;z-index:5;background:var(--card);border:1.5px solid var(--ink);border-radius:8px;padding:8px 10px;box-shadow:var(--shadow)}

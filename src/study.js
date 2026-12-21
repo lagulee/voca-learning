@@ -154,19 +154,15 @@ function renderSetup(day) {
     <label class="sw"><input type="checkbox" id="tape" ${tape ? 'checked' : ''}><span></span> 테이프(뜻 가리기)</label></div>
     <div id="pv" class="ws ${tape ? 'tape' : ''}">${worksheetHtml(list, window.innerWidth < 560)}</div>
     <div class="sheet" id="sheet"></div>`;
-  const open0 = ls.get('vocab.sheet') === '1';
-  const drawSheet = (open = ls.get('vocab.sheet') === '1') => {
+  const drawSheet = () => {
     const dirOn = sel.has('c') || sel.has('w');
     const sh = document.getElementById('sheet');
-    sh.classList.toggle('fold', !open);
-    sh.innerHTML = `<button class="fold-h" id="fold" aria-expanded="${open}"><span>테스트 설정 · ${[...MODES.filter(([k]) => sel.has(k)).map(([, n]) => n), ...(dirOn ? [writeDir() === 'ko2en' ? '한→영' : '영→한'] : [])].join(' · ') || '선택 없음'}</span><i>${open ? '▼ 접기' : '▲ 펼치기'}</i></button>
-      <div class="sheet-body"${open ? '' : ' hidden'}><div class="modes">${MODES.map(([k, name, desc]) => `<button class="mode${sel.has(k) ? ' on' : ''}" data-k="${k}" aria-pressed="${sel.has(k)}"><b>${name}</b><small>${desc}</small></button>`).join('')}</div>
+    sh.innerHTML = `<div class="sheet-body"><div class="modes">${MODES.map(([k, name, desc]) => `<button class="mode${sel.has(k) ? ' on' : ''}" data-k="${k}" aria-pressed="${sel.has(k)}"><b>${name}</b><small>${desc}</small></button>`).join('')}</div>
       ${dirOn ? `<div class="seg" role="group" aria-label="방향"><button data-dir="ko2en" class="${writeDir() === 'ko2en' ? 'on' : ''}">한 → 영<small>뜻을 보고 영어</small></button><button data-dir="en2ko" class="${writeDir() === 'en2ko' ? 'on' : ''}">영 → 한<small>영어를 보고 뜻</small></button></div>` : ''}
       </div>
       <div class="btns"><button id="go" class="primary" ${sel.size ? '' : 'disabled'}>테스트 시작</button></div>`;
-    document.getElementById('fold').addEventListener('click', () => { ls.set('vocab.sheet', open ? '0' : '1'); drawSheet(!open); });
-    root.querySelectorAll('.mode').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.k; sel.has(k) ? sel.delete(k) : sel.add(k); feedback('tap'); drawSheet(open); }));
-    root.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => { ls.set('vocab.dir', b.dataset.dir); feedback('tap'); drawSheet(open); }));
+    root.querySelectorAll('.mode').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.k; sel.has(k) ? sel.delete(k) : sel.add(k); feedback('tap'); drawSheet(); }));
+    root.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => { ls.set('vocab.dir', b.dataset.dir); feedback('tap'); drawSheet(); }));
     document.getElementById('go').addEventListener('click', () => {
       ls.set('vocab.modes', MODES.map(([k]) => k).filter((k) => sel.has(k)).join(','));
       start(day, { pre: false, choose: sel.has('c'), write: sel.has('w') });
@@ -180,7 +176,7 @@ function renderSetup(day) {
   });
   ul.addEventListener('click', (e) => { const td = e.target.closest('td'); const b = td && (td.classList.contains('b') ? td : td.nextElementSibling?.classList.contains('b') ? td.nextElementSibling : null); if (b) { b.classList.toggle('show'); feedback('tap'); } });
   document.getElementById('back').addEventListener('click', home);
-  drawSheet(open0);
+  drawSheet();
 }
 
 function start(day, o = { pre: true, choose: false, write: true }) {
