@@ -1,5 +1,5 @@
 // 새 화면(4지선다·통계)의 HTML 조각. DOM에 접근하지 않는다.
-import { esc, cardRow } from './render.js';
+import { esc, cardRow, dayName } from './render.js';
 
 export function mcqHtml(q) {
   const ask = q.kind === 'infer'
@@ -33,11 +33,11 @@ export function statsHtml(s, weak) {
     <h2>최근 7일 학습 시간(분)</h2>
     ${s.week.map((w) => `<div class="wk"><span>${fmtDate(w.date)}</span><div class="track">${bar(w.minutes, maxMin)}</div><span>${w.minutes}</span></div>`).join('')}
     <h2>DAY별</h2>
-    <table class="sum">${s.days.map((d) => `<tr><td>DAY ${d.day}</td><td>${d.learned}/${d.cards} 학습 · 숙련 ${d.mature} · 취약 ${d.weak}</td></tr>`).join('')}</table>
+    <table class="sum">${s.days.map((d) => `<tr><td>${dayName(d.day)}</td><td>${d.learned}/${d.cards} 학습 · 숙련 ${d.mature} · 취약 ${d.weak}</td></tr>`).join('')}</table>
     <h2>자주 틀리는 묶음</h2>
     ${s.groups.length ? `<table class="sum">${s.groups.map((g) => `<tr><td>${esc(g.group)}</td><td>카드당 ${g.rate.toFixed(1)}회 (${g.n}장)</td></tr>`).join('')}</table>` : '<p class="meta">아직 없습니다.</p>'}
     <h2>최근 세션</h2>
-    ${s.recent.length ? `<table class="sum">${s.recent.map((l) => `<tr><td>${fmtDate(l.at)} ${l.day == null ? '복습·연습' : 'DAY ' + l.day}</td><td>${Math.max(1, Math.round(l.ms / 60000))}분${l.exam ? ` · 시험 ${Math.round((l.exam.ok / l.exam.n) * 100)}%` : ''}</td></tr>`).join('')}</table>` : '<p class="meta">아직 없습니다.</p>'}
+    ${s.recent.length ? `<table class="sum">${s.recent.map((l) => `<tr><td>${fmtDate(l.at)} ${l.day == null ? '복습·연습' : dayName(l.day)}</td><td>${Math.max(1, Math.round(l.ms / 60000))}분${l.exam ? ` · 시험 ${Math.round((l.exam.ok / l.exam.n) * 100)}%` : ''}</td></tr>`).join('')}</table>` : '<p class="meta">아직 없습니다.</p>'}
     <h2>오답 노트 (${weak.length}장)</h2>
     ${weak.length ? `<ul>${weak.map((c) => (s.leechIds.includes(c.id) ? cardRow(c).replace('<li>', '<li class="leech">') : cardRow(c))).join('')}</ul>` : '<p class="meta">틀린 카드가 없습니다.</p>'}
     <div class="btns"><button id="hm" class="g2">처음으로</button></div></div>`;

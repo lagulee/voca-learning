@@ -76,6 +76,14 @@ a.nav{display:inline-block;margin:0 0 12px;color:var(--pri);font-weight:700}
 .tile:active:not(:disabled){transform:translateY(2px)}
 .meter{width:100%;height:8px;background:var(--line);border-radius:2px;overflow:hidden;margin-top:6px}
 .meter i{display:block;height:100%;background:var(--hl);border-right:1.5px solid var(--ink);opacity:1}
+.meter.pk i{background:#3f7bf0}
+.meter.wr i{background:#f08a3a}
+.meter+.meter{margin-top:3px}
+.tile small{display:flex;flex-direction:column;gap:1px;font-size:11px;color:var(--muted)}
+.tile small em{font-style:normal}
+.tile small em.pk::before,.tile small em.wr::before{content:"";display:inline-block;width:8px;height:8px;margin-right:4px;border-radius:2px}
+.tile small em.pk::before{background:#3f7bf0}
+.tile small em.wr::before{background:#f08a3a}
 .sw{display:flex;align-items:center;gap:10px;margin:10px 0;cursor:pointer}.sw input{display:none}
 .sw span{width:44px;height:26px;border-radius:4px;background:var(--line);border:1.5px solid var(--ink);position:relative;transition:background .2s;flex:0 0 auto}
 .sw span::after{content:"";position:absolute;left:2px;top:2px;width:18px;height:18px;border-radius:2px;background:var(--card);border:1.5px solid var(--ink);transition:transform .2s}
@@ -147,7 +155,7 @@ ul.tape li:not(.show) .b{background:var(--sheet);color:transparent;border-radius
 
 /* 쓰기 문제 */
 .chip{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:3px;background:var(--hl);color:#14213d;margin-right:6px;border:1px solid var(--ink)}
-.chip.t-antonym{background:#d8c7ff}.chip.t-idiom,.chip.t-expression{background:#b8ecd8}.chip.t-proverb{background:#ffd9a0}.chip.again{background:var(--sheet);color:#fff}
+.chip.t-word{background:#ffe08a}.chip.t-antonym{background:#d8c7ff}.chip.t-idiom,.chip.t-expression{background:#b8ecd8}.chip.t-proverb{background:#ffd9a0}.chip.again{background:var(--sheet);color:#fff}
 .qcard{background-color:var(--card);border:1.5px solid var(--ink);border-radius:8px;box-shadow:var(--shadow);padding:20px 18px 20px 26px;min-height:230px;position:relative;
   background-image:linear-gradient(90deg,transparent 12px,var(--sheet) 12px,var(--sheet) 14px,transparent 14px)}
 .qcard.enter{animation:enter .3s cubic-bezier(.2,1.25,.4,1)}
@@ -187,16 +195,16 @@ input.blank{width:7.5em;font-size:18px;padding:4px 6px;border:0;border-bottom:2.
 .wk{display:flex;align-items:center;gap:8px;font-size:13px}.wk .track{flex:1;background:var(--line);border-radius:3px;height:10px;overflow:hidden}.wk .bar2{display:block;height:100%;background:var(--hl);border-right:1.5px solid var(--ink)}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01s!important;transition-duration:.01s!important}}
 .grid>.panel{grid-column:1/-1;margin:0}
-.seg{display:flex;gap:10px;margin:14px 0 4px}.seg button{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;font-weight:800;font-size:17px;padding:10px 8px;box-shadow:0 2px 0 var(--ink)}
-.seg button small{font-weight:400;font-size:12px}
-.seg button.on{background:var(--hl);color:#14213d;border-color:var(--ink)}.seg button.on small{color:#14213d}
+.seg{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0 4px}.seg button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:84px;padding:10px 4px;font-weight:800;font-size:17px;border-radius:12px}
+.seg button small{font-weight:500;font-size:11px;line-height:1.25;text-align:center}
+.seg button.on{background:var(--pri);color:#fff;border-color:var(--pri);box-shadow:none}.seg button.on small{color:#e4ecfb}
 .seg button:not(.on){background:var(--card);color:var(--muted);border-color:var(--line);box-shadow:none}
 .opt.en{font:700 17px var(--serif)}
-.modes{display:flex;flex-direction:column;gap:10px;margin:8px 0 4px}
-.mode{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:14px 16px;font-size:17px;box-shadow:0 2px 0 var(--ink)}
-.mode small{font-size:13px}
-.mode.on{background:var(--hl);color:#14213d}.mode.on small{color:#14213d}
-.mode:not(.on){color:var(--muted);border-color:var(--line);box-shadow:none}
+.modes{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0 4px}
+.mode{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:84px;padding:10px 4px;font-size:17px;text-align:center;border-radius:12px;box-shadow:none}
+.mode small{font-size:11px;line-height:1.25}
+.mode.on{background:var(--pri);color:#fff;border-color:var(--pri)}.mode.on small{color:#e4ecfb}
+.mode:not(.on){color:var(--muted);border-color:var(--line);background:var(--card)}
 
 li.leech .f::before{content:"자주 틀림";display:block;font-size:11px;font-weight:700;color:var(--ng)}
 .next{margin:10px 0 0;text-align:center}
@@ -205,3 +213,25 @@ li.leech .f::before{content:"자주 틀림";display:block;font-size:11px;font-we
 .dlg{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:20px;background:rgba(10,16,30,.55)}
 .dlg-box{width:min(360px,100%);background:var(--card);border:1.5px solid var(--ink);border-radius:8px;box-shadow:var(--shadow);padding:20px 18px 16px}
 .dlg-box p{margin:0;font-size:16px;line-height:1.6;word-break:keep-all}
+h2 small{word-break:keep-all;display:block;margin-top:2px}
+.wbar{display:flex;justify-content:space-between;align-items:center;margin:8px 2px;color:var(--muted);font-size:14px}
+.wl{list-style:none;margin:0 0 12px;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.wl li{padding:12px 14px;border-bottom:1px solid var(--line);cursor:pointer}.wl li:last-child{border-bottom:0}
+.wf{font:700 18px var(--serif);color:var(--fg)}.wf .ipa{margin-left:8px}
+.wm{display:none;margin-top:4px;color:var(--muted);font-size:14px}
+.wl.show .wm,.wl li.open .wm{display:block}
+.sheet{position:sticky;bottom:0;background:var(--card);border-top:1px solid var(--line);border-radius:16px 16px 0 0;padding:6px 12px 12px;margin:0 -4px;box-shadow:0 -4px 14px rgba(20,33,61,.08)}
+.wl li{display:block}.wf{display:block}.wm.wm{width:auto}
+.mode small,.seg button small{word-break:keep-all}
+.fold-h{display:flex;justify-content:space-between;align-items:center;width:100%;gap:8px;padding:8px 4px;border:0;background:none;box-shadow:none;font-size:14px;color:var(--muted);font-weight:700;text-align:left}
+.fold-h i{font-style:normal;font-size:12px;white-space:nowrap;color:var(--pri)}
+.sheet.fold .btns{margin-top:2px}
+
+/* 암기 화면 아래 고정 줄: 테이프 스위치 + 다 외웠어요 */
+.tapebar{align-items:center;flex-wrap:nowrap;z-index:5;background:var(--card);border:1.5px solid var(--ink);border-radius:8px;padding:8px 10px;box-shadow:var(--shadow)}
+.tapebar .sw{margin:0;flex:1 1 auto;white-space:nowrap}
+.tapebar button{flex:0 0 auto}
+
+/* 암기 화면 위쪽 고정: 뒤로가기·DAY·테이프 스위치 */
+.dayhead{position:sticky;top:0;z-index:6;background:var(--bg);margin:0 -4px 8px;padding:4px 4px 2px;border-bottom:1.5px solid var(--ink)}
+.dayhead .sw{margin:6px 0 8px}

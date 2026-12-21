@@ -1,5 +1,5 @@
 // 기록 백업: 만들기·검증(순수 함수) + 파일 내려받기(브라우저 전용).
-const CARD_TYPES = new Set(['connective', 'mood', 'proverb', 'root', 'suffix', 'idiom', 'antonym', 'expression']);
+const CARD_TYPES = new Set(['connective', 'mood', 'proverb', 'root', 'suffix', 'idiom', 'antonym', 'expression', 'word']);
 
 export function makeBackup({ cards, states, logs, examDay = null }, now) {
   return { app: 'vocab-app', version: 1, exportedAt: now, cards, states, logs, settings: { examDay } };

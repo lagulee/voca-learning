@@ -3,11 +3,12 @@
 import { createStore } from './store.js';
 import { parseDay } from './parser.js';
 import { DAYS } from './days.js';
+import { EXTRA_CARDS } from './extra.js';
 import { newState, review, dueCards, startOfDay, addDays, whenText } from './scheduler.js';
 import { checkTyped, gradeTyped, hintFor, hintWord, makeCloze, checkCloze, MAX_HINT, normalize, hash, variants } from './answer.js';
 import { checkMeaning } from './meaning.js';
 import { createRun, shuffle } from './session.js';
-import { TYPE_LABEL, esc, cardRow, worksheetHtml, answerHtml, clozeHtml, ipaHtml, rootNote } from './render.js';
+import { TYPE_LABEL, EXTRA_BASE, isExtra, dayName, esc, cardRow, worksheetHtml, answerHtml, clozeHtml, ipaHtml, rootNote } from './render.js';
 import { makeRootQuestions, makeRuleItems } from './quiz.js';
 import { computeStats, weakList } from './stats.js';
 import { mcqHtml, ruleHtml, statsHtml } from './views.js';
@@ -30,9 +31,13 @@ const ls = { get: (k, d = null) => { try { return localStorage.getItem(k) ?? d; 
 const srsMod = () => Number(ls.get('srsMod', '1')) || 1;
 const srsOpts = () => ({ examDay: examDay(), mod: srsMod() });
 const examDay = () => { const v = ls.get('examDay'); if (!v) return null; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d).getTime(); };
+// 객관식은 복습 일정(SRS)에 넣지 않으므로, DAY 진행 막대용으로 푼 카드만 따로 기억한다.
+const seenIds = () => { try { return new Set(JSON.parse(ls.get('vocab.seen') ?? '[]')); } catch { return new Set(); } };
+const wroteIds = () => { try { return new Set(JSON.parse(ls.get('vocab.wrote') ?? '[]')); } catch { return new Set(); } };
+const markSeen = (id) => { const a = seenIds(); if (!a.has(id)) { a.add(id); ls.set('vocab.seen', JSON.stringify([...a])); } };
 const ttsOn = () => ls.get('tts') === '1';
-const MODES = [['p', '암기', '학습지를 보며 외우기'], ['c', '객관식', '보기 4개 중에서 고르기'], ['w', '주관식', '직접 쓰기']];
-const modesSel = () => { const v = ls.get('vocab.modes') ?? 'p,c,w'; const a = v.split(',').filter((x) => 'pcw'.includes(x) && x); return a.length ? a : ['p', 'c', 'w']; };
+const MODES = [['c', '객관식', '보기 4개 중에서 고르기'], ['w', '주관식', '직접 쓰기']];
+const modesSel = () => { const v = ls.get('vocab.modes') ?? 'c,w'; const a = v.split(',').filter((x) => 'cw'.includes(x) && x); return a.length ? a : ['c', 'w']; };
 const writeDir = () => (ls.get('vocab.dir') === 'en2ko' ? 'en2ko' : 'ko2en');
 const builtin = () => Object.values(DAYS).flatMap((t) => parseDay(t).cards);
 const cleanup = () => { unbind?.(); unbind = null; };
@@ -44,9 +49,21 @@ async function load() {
 }
 
 /* ---------- 홈 ---------- */
+let extraSynced = false;
 async function home() {
   cleanup(); clearInterval(timer);
+  // 단어장 밖에서 모은 단어는 앱에 들어 있는 목록을 열 때마다 합친다(같은 id는 내용만 갱신, 학습 기록은 그대로).
+  if (!extraSynced && EXTRA_CARDS.length) { await store.putCards(EXTRA_CARDS); extraSynced = true; }
   await load();
+  // 2026-12-19 사용자 요청: DAY 1~5 진행 막대를 100%로(한 번만, 기존 기록은 그대로 두고 '푼 카드'에 더함).
+  if (!ls.get('vocab.seed-d1-5')) {
+    const ids = cards.filter((c) => !isExtra(c.day) && c.day <= 5).map((c) => c.id);
+    if (ids.length) {
+      const a = seenIds(); ids.forEach((id) => a.add(id)); ls.set('vocab.seen', JSON.stringify([...a]));
+      const w = wroteIds(); ids.forEach((id) => w.add(id)); ls.set('vocab.wrote', JSON.stringify([...w]));
+      ls.set('vocab.seed-d1-5', '1');
+    }
+  }
   const mode = await store.whenReady();
   const now = Date.now();
   const raw = await store.getSession().catch(() => null);
@@ -58,19 +75,25 @@ async function home() {
   const weak = weakList(cards, [...states.values()]);
   const streak = computeStats(cards, [...states.values()], await store.listLogs(), now).streak;
   const bi = builtin(); const biIds = new Set(bi.map((c) => c.id));
-  const stale = bi.length && cards.length && cards.some((c) => !biIds.has(c.id));
-  const tiles = days.map((d) => {
+  const stale = bi.length && cards.length && cards.some((c) => !isExtra(c.day) && !biIds.has(c.id));
+  const seen = seenIds(); const wrote = wroteIds();
+  const tileOf = (d) => {
     const all = cards.filter((c) => c.day === d);
-    const learned = all.filter((c) => states.has(c.id)).length;
-    const min = Math.max(1, Math.round(estimateDay(all) / 60));
-    return `<button class="tile" data-day="${d}"><b>DAY ${d}</b><span>${all.length}장</span>
-      <div class="meter"><i style="width:${Math.round((learned / all.length) * 100)}%"></i></div><small>${learned ? `학습 ${Math.round((learned / all.length) * 100)}%` : '새 DAY'}</small></button>`;
-  }).join('');
+    const pc = (n) => Math.round((n / all.length) * 100);
+    const pk = pc(all.filter((c) => seen.has(c.id)).length);
+    const wr = pc(all.filter((c) => states.has(c.id) || wrote.has(c.id)).length);
+    const full = !isExtra(d) || all.length >= 10;
+    return `<button class="tile" data-day="${d}"><b>${dayName(d)}</b><span>${all.length}${full ? '장' : '/10장'}</span>
+      <div class="meter pk"><i style="width:${pk}%"></i></div><div class="meter wr"><i style="width:${wr}%"></i></div>
+      <small><em class="pk">객관식 ${pk}%</em><em class="wr">주관식 ${wr}%</em></small></button>`;
+  };
+  const tiles = days.filter((d) => !isExtra(d)).map(tileOf).join('');
+  const extraTiles = days.filter(isExtra).map(tileOf).join('');
   root.innerHTML = `
     ${mode === 'memory' ? '<p class="banner ng"><b>이 방식으로 열면 기록이 저장되지 않습니다.</b> 크롬이나 삼성 인터넷으로 열어 주세요.</p>' : ''}
     <header class="hero"><div><small>위더스 일일 테스트</small><h1>오늘의 학습</h1></div>${streak ? `<div class="streak">🔥 ${streak}일</div>` : ''}</header>
     ${stale ? `<div class="panel warnp"><p><b>예전 단어가 남아 있습니다.</b> 내장된 고등 1단계 단어로 바꿀까요? (예전 단어와 그 기록은 지워집니다)</p><div class="btns"><button id="swap" class="primary">고등 1단계로 바꾸기</button></div></div>` : ''}
-    ${saved ? `<div class="panel resume"><p><b>하던 학습이 있어요</b><br>${saved.day == null ? '복습·연습' : `DAY ${saved.day}`} · ${PHASE_NAME[saved.phase]} ${saved.finished}/${saved.total} <small>${ago}분 전</small></p>
+    ${saved ? `<div class="panel resume"><p><b>하던 학습이 있어요</b><br>${saved.day == null ? '복습·연습' : dayName(saved.day)} · ${PHASE_NAME[saved.phase]} ${saved.finished}/${saved.total} <small>${ago}분 전</small></p>
       <div class="btns"><button id="discard" class="ghostb">버리기</button><button id="resume" class="primary">이어서 하기</button></div></div>` : ''}
     <div class="panel">
       <div class="row2"><div><b>복습할 카드 ${due.length}장</b><small>취약 ${due.filter((s) => s.weak).length}장 · DAY 학습 앞에 최대 ${REVIEW_CAP_IN_DAY}장</small></div>
@@ -78,10 +101,11 @@ async function home() {
     </div>
     <h2>DAY 학습</h2>
     <div class="grid">${tiles || `<div class="panel"><p class="empty">저장된 단어가 없습니다.</p>${bi.length ? '<button id="seed" class="primary">내장 고등 1단계 DAY 1~15 불러오기</button>' : '<p class="meta">아래 "기록 가져오기"로 단어 파일(JSON)을 불러오세요.</p>'}</div>`}</div>
+    ${extraTiles ? `<h2>내가 모은 단어</h2><div class="grid">${extraTiles}</div>` : ''}
     <h2>따로 연습</h2>
     <div class="btns"><button id="wk" ${weak.length ? '' : 'disabled'}>오답 노트 ${weak.length}</button><button id="st">통계</button>${cards.some((c) => c.morphs || c.type === 'suffix') ? '<button id="pr">어원·접미사</button>' : ''}</div>
     <details class="panel"><summary>시험 대비 (고른 DAY 전체를 힌트 없이)</summary>
-      <div>${days.map((d) => `<label class="chk"><input type="checkbox" data-cram value="${d}"> DAY ${d}</label>`).join(' ')}</div>
+      <div>${days.map((d) => `<label class="chk"><input type="checkbox" data-cram value="${d}"> ${dayName(d)}</label>`).join(' ')}</div>
       <div class="btns"><button id="cram" disabled>시험 대비 시작</button></div>
       <label class="chk">시험 날짜 <input type="date" id="exam" value="${esc(ls.get('examDay', ''))}"></label>
       <p class="meta">시험 날짜를 정하면 복습이 시험 전날까지 몰리도록 당겨집니다.</p>
@@ -97,8 +121,8 @@ async function home() {
   on('seed', async () => { await store.putCards(bi); home(); });
   on('swap', async () => {
     if (!(await askOk('예전 단어와 그 학습 기록을 지우고 고등 1단계 단어로 바꿉니다.'))) return;
-    const keep = [...states.values()].filter((s) => biIds.has(s.id));
-    await store.importAll({ cards: bi, states: keep, logs: await store.listLogs() });
+    const keep = [...states.values()].filter((s) => biIds.has(s.id) || byId.get(s.id)?.day >= EXTRA_BASE);
+    await store.importAll({ cards: [...bi, ...cards.filter((c) => isExtra(c.day))], states: keep, logs: await store.listLogs() });
     await store.clearSession().catch(() => {});
     home();
   });
@@ -123,23 +147,40 @@ async function home() {
 // DAY를 누르면 먼저 학습 방법(암기·객관식·주관식)과 방향(한→영·영→한)을 고른다.
 function renderSetup(day) {
   const sel = new Set(modesSel());
-  const n = cards.filter((c) => c.day === day).length;
-  const draw = () => {
+  const list = cards.filter((c) => c.day === day);
+  const n = list.length;
+  const tape = ls.get('vocab.tape') !== '0';
+  root.innerHTML = `<div class="dayhead"><div class="top"><button class="x" id="back" aria-label="뒤로">✕</button><b>${dayName(day)}</b><span class="cnt">${n}장</span></div>
+    <label class="sw"><input type="checkbox" id="tape" ${tape ? 'checked' : ''}><span></span> 테이프(뜻 가리기)</label></div>
+    <div id="pv" class="ws ${tape ? 'tape' : ''}">${worksheetHtml(list, window.innerWidth < 560)}</div>
+    <div class="sheet" id="sheet"></div>`;
+  const open0 = ls.get('vocab.sheet') === '1';
+  const drawSheet = (open = ls.get('vocab.sheet') === '1') => {
     const dirOn = sel.has('c') || sel.has('w');
-    root.innerHTML = `<div class="top"><button class="x" id="back" aria-label="뒤로">✕</button><b>DAY ${day}</b><span class="cnt">${n}장</span></div>
-      <h2>학습 방법 <small>여러 개 고르면 암기 → 객관식 → 주관식 순서로 해요</small></h2>
-      <div class="modes">${MODES.map(([k, name, desc]) => `<button class="mode${sel.has(k) ? ' on' : ''}" data-k="${k}" aria-pressed="${sel.has(k)}"><b>${name}</b><small>${desc}</small></button>`).join('')}</div>
-      ${dirOn ? `<h2>방향</h2><div class="seg" role="group" aria-label="방향"><button data-dir="ko2en" class="${writeDir() === 'ko2en' ? 'on' : ''}">한 → 영<small>뜻을 보고 영어</small></button><button data-dir="en2ko" class="${writeDir() === 'en2ko' ? 'on' : ''}">영 → 한<small>영어를 보고 뜻</small></button></div>` : ''}
-      <div class="btns"><button id="go" class="primary" ${sel.size ? '' : 'disabled'}>시작</button></div>`;
-    root.querySelectorAll('.mode').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.k; sel.has(k) ? sel.delete(k) : sel.add(k); feedback('tap'); draw(); }));
-    root.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => { ls.set('vocab.dir', b.dataset.dir); feedback('tap'); draw(); }));
-    document.getElementById('back').addEventListener('click', home);
+    const sh = document.getElementById('sheet');
+    sh.classList.toggle('fold', !open);
+    sh.innerHTML = `<button class="fold-h" id="fold" aria-expanded="${open}"><span>테스트 설정 · ${[...MODES.filter(([k]) => sel.has(k)).map(([, n]) => n), ...(dirOn ? [writeDir() === 'ko2en' ? '한→영' : '영→한'] : [])].join(' · ') || '선택 없음'}</span><i>${open ? '▼ 접기' : '▲ 펼치기'}</i></button>
+      <div class="sheet-body"${open ? '' : ' hidden'}><div class="modes">${MODES.map(([k, name, desc]) => `<button class="mode${sel.has(k) ? ' on' : ''}" data-k="${k}" aria-pressed="${sel.has(k)}"><b>${name}</b><small>${desc}</small></button>`).join('')}</div>
+      ${dirOn ? `<div class="seg" role="group" aria-label="방향"><button data-dir="ko2en" class="${writeDir() === 'ko2en' ? 'on' : ''}">한 → 영<small>뜻을 보고 영어</small></button><button data-dir="en2ko" class="${writeDir() === 'en2ko' ? 'on' : ''}">영 → 한<small>영어를 보고 뜻</small></button></div>` : ''}
+      </div>
+      <div class="btns"><button id="go" class="primary" ${sel.size ? '' : 'disabled'}>테스트 시작</button></div>`;
+    document.getElementById('fold').addEventListener('click', () => { ls.set('vocab.sheet', open ? '0' : '1'); drawSheet(!open); });
+    root.querySelectorAll('.mode').forEach((b) => b.addEventListener('click', () => { const k = b.dataset.k; sel.has(k) ? sel.delete(k) : sel.add(k); feedback('tap'); drawSheet(open); }));
+    root.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => { ls.set('vocab.dir', b.dataset.dir); feedback('tap'); drawSheet(open); }));
     document.getElementById('go').addEventListener('click', () => {
       ls.set('vocab.modes', MODES.map(([k]) => k).filter((k) => sel.has(k)).join(','));
-      start(day, { pre: sel.has('p'), choose: sel.has('c'), write: sel.has('w') });
+      start(day, { pre: false, choose: sel.has('c'), write: sel.has('w') });
     });
   };
-  draw();
+  const ul = document.getElementById('pv'); const box = document.getElementById('tape');
+  box.addEventListener('change', () => {
+    ul.classList.toggle('tape', box.checked);
+    ul.querySelectorAll('.b.show').forEach((td) => td.classList.remove('show'));
+    ls.set('vocab.tape', box.checked ? '1' : '0');
+  });
+  ul.addEventListener('click', (e) => { const td = e.target.closest('td'); const b = td && (td.classList.contains('b') ? td : td.nextElementSibling?.classList.contains('b') ? td.nextElementSibling : null); if (b) { b.classList.toggle('show'); feedback('tap'); } });
+  document.getElementById('back').addEventListener('click', home);
+  drawSheet(open0);
 }
 
 function start(day, o = { pre: true, choose: false, write: true }) {
@@ -271,7 +312,7 @@ function shell(html, { bar = true } = {}) {
   root.innerHTML = `<div class="top"><button class="x" id="quit" aria-label="나가기">✕</button>
       <div class="pbar"><i style="width:${bar ? (pr.finished / pr.total) * 100 : 0}%"></i></div>
       <span class="cnt">${bar ? `${pr.finished}/${pr.total}` : ''}</span></div>
-    <div class="sub-top"><b>${PHASE_NAME[p.id]}</b><span id="timer"></span></div>
+    <div class="sub-top"><b>${PHASE_NAME[p.id]}</b></div>
     <div class="stage">${html}</div>`;
   document.getElementById('quit').addEventListener('click', () => { persist(); home(); });
   tick();
@@ -292,9 +333,8 @@ function step() {
 /* ---------- 예습(테이프) ---------- */
 function renderPreview(p) {
   const tape = ls.get('vocab.tape') !== '0';
-  shell(`<label class="sw"><input type="checkbox" id="tape" ${tape ? 'checked' : ''}><span></span> 테이프(뜻 가리기)</label>
-    <div id="pv" class="ws ${tape ? 'tape' : ''}">${worksheetHtml(p.items, window.innerWidth < 560)}</div>
-    <div class="btns sticky"><button id="go" class="primary">다 외웠어요 ▶</button></div>`, { bar: false });
+  shell(`<div id="pv" class="ws ${tape ? 'tape' : ''}">${worksheetHtml(p.items, window.innerWidth < 560)}</div>
+    <div class="btns sticky tapebar"><label class="sw"><input type="checkbox" id="tape" ${tape ? 'checked' : ''}><span></span> 테이프</label><button id="go" class="primary">다 외웠어요 ▶</button></div>`, { bar: false });
   const ul = document.getElementById('pv'); const box = document.getElementById('tape');
   box.addEventListener('change', () => {
     ul.classList.toggle('tape', box.checked);
@@ -465,7 +505,7 @@ function renderPick(card) {
     document.removeEventListener('keydown', onKey);
     const ok = i === q.answer;
     feedback(ok ? 'correct' : 'wrong');
-    p.run.submit(ok ? 2 : 0); persist();
+    p.run.submit(ok ? 2 : 0); markSeen(card.id); persist();
     root.querySelectorAll('.opt').forEach((b) => {
       b.disabled = true;
       if (Number(b.dataset.i) === q.answer) b.classList.add('right'); else if (Number(b.dataset.i) === i) b.classList.add('wrong');
@@ -541,7 +581,7 @@ async function finish() {
   const mm = `${Math.floor(ms / 60000)}분 ${Math.floor(ms / 1000) % 60}초`;
   const ratio = main ? main.ok / Math.max(1, main.n) : 1;
   feedback('done');
-  root.innerHTML = `${ratio >= 0.8 ? confettiHtml() : ''}<div class="result pop"><h1>${sess.day != null ? `DAY ${sess.day} ` : ''}완료</h1>
+  root.innerHTML = `${ratio >= 0.8 ? confettiHtml() : ''}<div class="result pop"><h1>${sess.day != null ? `${dayName(sess.day)} ` : ''}완료</h1>
     ${main ? ringHtml(ratio, '첫 시도 정답') : '<div class="big-emoji">📖</div>'}
     <table class="sum"><tr><td>걸린 시간</td><td>${mm}</td></tr>
     ${rv ? `<tr><td>복습</td><td>${pct(rv)}</td></tr>` : ''}

@@ -1,7 +1,7 @@
 import { parseDay } from './parser.js';
 import { createStore } from './store.js';
 import { DAYS } from './days.js';
-import { cardRow, esc } from './render.js';
+import { cardRow, esc, dayName } from './render.js';
 import { validateBackup } from './backup.js';
 
 const store = createStore();
@@ -45,7 +45,7 @@ async function refresh() {
   for (const d of days) {
     const cards = await store.listCards({ day: d });
     const det = document.createElement('details');
-    det.innerHTML = `<summary>DAY ${d} · ${cards.length}장</summary><ul>${cards.map(cardRow).join('')}</ul><button data-del="${d}">이 DAY 삭제</button>`;
+    det.innerHTML = `<summary>${dayName(d)} · ${cards.length}장</summary><ul>${cards.map(cardRow).join('')}</ul><button data-del="${d}">이 DAY 삭제</button>`;
     box.appendChild(det);
   }
   box.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
