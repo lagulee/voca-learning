@@ -220,7 +220,7 @@ h2 small{word-break:keep-all;display:block;margin-top:2px}
 .wf{font:700 18px var(--serif);color:var(--fg)}.wf .ipa{margin-left:8px}
 .wm{display:none;margin-top:4px;color:var(--muted);font-size:14px}
 .wl.show .wm,.wl li.open .wm{display:block}
-.sheet{position:sticky;bottom:0;background:var(--card);border-top:1px solid var(--line);border-radius:16px 16px 0 0;padding:6px 12px 12px;margin:0 -4px;box-shadow:0 -4px 14px rgba(20,33,61,.08)}
+.sheet{position:static;background:var(--card);border:1.5px solid var(--ink);border-radius:8px;padding:6px 12px 12px;margin:14px 0 24px;box-shadow:var(--shadow)}
 .wl li{display:block}.wf{display:block}.wm.wm{width:auto}
 .mode small,.seg button small{word-break:keep-all}
 .fold-h{display:flex;justify-content:space-between;align-items:center;width:100%;gap:8px;padding:8px 4px;border:0;background:none;box-shadow:none;font-size:14px;color:var(--muted);font-weight:700;text-align:left}
