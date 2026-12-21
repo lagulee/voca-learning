@@ -4,7 +4,7 @@ import { createStore } from './store.js';
 import { parseDay } from './parser.js';
 import { DAYS } from './days.js';
 import { EXTRA_CARDS } from './extra.js';
-import { newState, review, dueCards, startOfDay, addDays, whenText } from './scheduler.js';
+import { newState, review, dueCards, isTroubled, startOfDay, addDays, whenText } from './scheduler.js';
 import { checkTyped, gradeTyped, hintFor, hintWord, makeCloze, checkCloze, MAX_HINT, normalize, hash, variants } from './answer.js';
 import { checkMeaning } from './meaning.js';
 import { createRun, shuffle } from './session.js';
@@ -96,7 +96,7 @@ async function home() {
     ${saved ? `<div class="panel resume"><p><b>하던 학습이 있어요</b><br>${saved.day == null ? '복습·연습' : dayName(saved.day)} · ${PHASE_NAME[saved.phase]} ${saved.finished}/${saved.total} <small>${ago}분 전</small></p>
       <div class="btns"><button id="discard" class="ghostb">버리기</button><button id="resume" class="primary">이어서 하기</button></div></div>` : ''}
     <div class="panel">
-      <div class="row2"><div><b>복습할 카드 ${due.length}장</b><small>취약 ${due.filter((s) => s.weak).length}장 · DAY 학습 앞에 최대 ${REVIEW_CAP_IN_DAY}장</small></div>
+      <div class="row2"><div><b>복습할 카드 ${due.length}장</b><small>틀린 카드 ${due.filter(isTroubled).length}장 중심 · DAY 학습 앞에 최대 ${REVIEW_CAP_IN_DAY}장</small></div>
       <button id="rv" class="${due.length ? 'primary' : ''}" ${due.length ? '' : 'disabled'}>복습만</button></div>
     </div>
     <h2>DAY 학습</h2>
@@ -143,6 +143,15 @@ async function home() {
   on('srsmod', (e) => ls.set('srsMod', e.target.value), 'change');
 }
 
+// 학습지 표의 영어 칸마다 발음 듣기(🔊). 눌러도 뜻 테이프는 그대로 둔다.
+function addSpeakers(ul) {
+  if (!canSpeak()) return;
+  ul.querySelectorAll('td.f:not(.root)').forEach((td) => {
+    const w = td.textContent.replace(/↔/g, ',').trim();
+    if (w) td.insertAdjacentHTML('beforeend', `<button class="spk inline" data-w="${esc(w)}" aria-label="발음 듣기">🔊</button>`);
+  });
+}
+
 /* ---------- 세션 ---------- */
 // DAY를 누르면 먼저 학습 방법(암기·객관식·주관식)과 방향(한→영·영→한)을 고른다.
 function renderSetup(day) {
@@ -174,14 +183,15 @@ function renderSetup(day) {
     ul.querySelectorAll('.b.show').forEach((td) => td.classList.remove('show'));
     ls.set('vocab.tape', box.checked ? '1' : '0');
   });
-  ul.addEventListener('click', (e) => { const td = e.target.closest('td'); const b = td && (td.classList.contains('b') ? td : td.nextElementSibling?.classList.contains('b') ? td.nextElementSibling : null); if (b) { b.classList.toggle('show'); feedback('tap'); } });
+  addSpeakers(ul);
+  ul.addEventListener('click', (e) => { const sp = e.target.closest('.spk'); if (sp) { e.stopPropagation(); speak({ front: sp.dataset.w }, sp.dataset.w); feedback('tap'); return; } const td = e.target.closest('td'); const b = td && (td.classList.contains('b') ? td : td.nextElementSibling?.classList.contains('b') ? td.nextElementSibling : null); if (b) { b.classList.toggle('show'); feedback('tap'); } });
   document.getElementById('back').addEventListener('click', home);
   drawSheet();
 }
 
 function start(day, o = { pre: true, choose: false, write: true }) {
   const now = Date.now();
-  let due = dueCards([...states.values()], now).map((s) => byId.get(s.id)).filter(Boolean);
+  let due = dueCards([...states.values()], now, 99, 3).map((s) => byId.get(s.id)).filter(Boolean);
   const todays = day == null ? [] : cards.filter((c) => c.day === day);
   if (todays.length) due = due.filter((c) => c.day !== day).slice(0, REVIEW_CAP_IN_DAY);
   const phases = [];
@@ -337,7 +347,8 @@ function renderPreview(p) {
     ul.querySelectorAll('.b.show').forEach((td) => td.classList.remove('show'));
     ls.set('vocab.tape', box.checked ? '1' : '0');
   });
-  ul.addEventListener('click', (e) => { const td = e.target.closest('td'); const b = td && (td.classList.contains('b') ? td : td.nextElementSibling?.classList.contains('b') ? td.nextElementSibling : null); if (b) { b.classList.toggle('show'); feedback('tap'); } });
+  addSpeakers(ul);
+  ul.addEventListener('click', (e) => { const sp = e.target.closest('.spk'); if (sp) { e.stopPropagation(); speak({ front: sp.dataset.w }, sp.dataset.w); feedback('tap'); return; } const td = e.target.closest('td'); const b = td && (td.classList.contains('b') ? td : td.nextElementSibling?.classList.contains('b') ? td.nextElementSibling : null); if (b) { b.classList.toggle('show'); feedback('tap'); } });
   document.getElementById('go').addEventListener('click', nextPhase);
 }
 

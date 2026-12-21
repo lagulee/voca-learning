@@ -6,7 +6,8 @@
 export const SCHED = {
   EF0: 2.5, EF_MIN: 1.3, EF_MAX: 2.8,
   STEPS: [1, 3, 7, 16], // 연속 성공 횟수별 간격(일). 그 뒤는 간격 × EF
-  REVIEW_CAP: 30,        // 하루 복습 상한(시간 절약)
+  REVIEW_CAP: 12,        // 하루 복습 상한(시간 절약)
+  OK_QUOTA: 3,           // 틀리지 않은 카드는 하루 이만큼만 섞는다(틀린 카드 중심)
   EASY_BONUS: 1.3,       // 쉬움: 간격 × 1.3
   LATE_SHARE: 0.5,       // 예정일보다 늦게 맞혔을 때 늦은 일수의 절반을 간격에 더한다
   FUZZ: 0.05, FUZZ_MIN: 7, // 간격 7일 이상이면 예정일을 ±5% 흩뿌린다
@@ -78,11 +79,15 @@ export function forecast(states, now, n = 7) {
   return out;
 }
 
-// 오늘 안에 복습할 카드: 취약 → 오래 밀린 순
-export function dueCards(states, now, cap = SCHED.REVIEW_CAP) {
+// 틀린 카드: 최근 틀려 취약 표시가 있거나, 자주 틀리는 카드, 또는 틀린 적 있고 아직 익숙하지 않은 카드
+export const isTroubled = (s) => !!(s.weak || s.leech || (s.lapses > 0 && s.reps < 3));
+
+// 오늘 안에 복습할 카드: 틀린 카드가 먼저(오래 밀린 순), 틀리지 않은 카드는 okMax장까지만
+export function dueCards(states, now, cap = SCHED.REVIEW_CAP, okMax = SCHED.OK_QUOTA) {
   const end = addDays(startOfDay(now), 1);
-  return states
-    .filter((s) => s.due < end && s.lastReview != null)
-    .sort((a, b) => Number(b.weak) - Number(a.weak) || a.due - b.due || b.lapses - a.lapses)
-    .slice(0, cap);
+  const due = states.filter((s) => s.due < end && s.lastReview != null)
+    .sort((a, b) => Number(isTroubled(b)) - Number(isTroubled(a)) || Number(b.weak) - Number(a.weak) || a.due - b.due || b.lapses - a.lapses);
+  const bad = due.filter(isTroubled).slice(0, cap);
+  const ok = due.filter((s) => !isTroubled(s)).slice(0, Math.min(okMax, cap - bad.length));
+  return [...bad, ...ok];
 }
